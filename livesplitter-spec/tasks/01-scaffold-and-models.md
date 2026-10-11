@@ -48,6 +48,7 @@ Create the package skeleton, the shared data models every other task depends on,
      - `kind: Literal["song","banter"]`
      - `title`
      - `confidence`
+     - `reasons: list[str]` (default empty; e.g. `"unlabeled"`, added in task 08)
    - `SplitPlan` — fields:
      - `job_id`
      - `segments: list[Segment]`

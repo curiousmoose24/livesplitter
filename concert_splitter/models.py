@@ -218,6 +218,7 @@ class Segment(BaseModel):
     kind: Literal["song", "banter"] = "song"
     title: str
     confidence: float = Field(ge=0, le=1)
+    reasons: list[str] = Field(default_factory=list)  # e.g. "unlabeled"
 
     @model_validator(mode="after")
     def _check_order(self) -> Self:
