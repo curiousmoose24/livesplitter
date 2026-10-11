@@ -39,6 +39,10 @@ class Settings(BaseSettings):
     # Export
     auto_export_min_confidence: float | None = None
 
+    # Ingest (YouTube comments are slow to fetch, so they are opt-in and capped)
+    fetch_comments: bool = False
+    max_comments: int = 500
+
     # External services
     setlistfm_api_key: SecretStr | None = None
     musicbrainz_user_agent: str = "concert-splitter/0.1"

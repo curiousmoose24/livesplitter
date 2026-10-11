@@ -1,17 +1,25 @@
 import json
 import logging
+from pathlib import Path
 
 import pytest
 
 from concert_splitter import pipeline
 from concert_splitter.config import Settings
 from concert_splitter.log import JsonFormatter
-from concert_splitter.models import Job, SourceKind
+from concert_splitter.models import AudioAssets, Job, SourceKind
 
 
-def test_run_stubs_raise_not_implemented() -> None:
+def test_run_unimplemented_stage_raises(monkeypatch: pytest.MonkeyPatch) -> None:
+    assets = AudioAssets(
+        analysis_wav=Path("/w/analysis.wav"),
+        source_audio=Path("/input/show.flac"),
+        source_codec="flac",
+        duration_s=60.0,
+    )
+    monkeypatch.setattr(pipeline, "ingest", lambda _job, _settings: assets)
     job = Job(source="/input/show.flac", kind=SourceKind.audio_file)
-    with pytest.raises(NotImplementedError):
+    with pytest.raises(NotImplementedError, match="task 04"):
         pipeline.run(job, Settings())
 
 

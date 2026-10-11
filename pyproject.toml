@@ -12,6 +12,7 @@ dependencies = [
     "numpy>=1.26",
     "pydantic>=2.6",
     "pydantic-settings>=2.2",
+    "yt-dlp>=2025.1.1",
 ]
 
 [project.optional-dependencies]

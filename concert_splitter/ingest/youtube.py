@@ -1,0 +1,81 @@
+"""YouTube (and any yt-dlp URL) download through the yt-dlp Python API."""
+
+from __future__ import annotations
+
+import logging
+from pathlib import Path
+from typing import Any
+
+import yt_dlp
+
+from concert_splitter.config import Settings
+from concert_splitter.ingest.tools import IngestError
+
+log = logging.getLogger(__name__)
+
+_COMMENT_FIELDS = ("id", "parent", "author", "text", "like_count", "timestamp")
+
+
+def ydl_options(job_dir: Path, settings: Settings) -> dict[str, Any]:
+    return {
+        "format": "bestaudio/best",
+        "outtmpl": {
+            "default": str(job_dir / "source.%(ext)s"),
+            "thumbnail": str(job_dir / "thumbnail.%(ext)s"),
+        },
+        "noplaylist": True,
+        "writeinfojson": True,
+        "writethumbnail": True,
+        "postprocessors": [
+            {"key": "FFmpegThumbnailsConvertor", "format": "jpg", "when": "before_dl"}
+        ],
+        "getcomments": settings.fetch_comments,
+        "extractor_args": {"youtube": {"max_comments": [str(settings.max_comments)]}},
+        "quiet": True,
+        "no_warnings": True,
+        "noprogress": True,
+        "logger": logging.getLogger("yt_dlp"),
+    }
+
+
+def download(url: str, job_dir: Path, settings: Settings) -> tuple[Path, dict[str, Any]]:
+    """Download best audio for ``url``. Returns the media path and the source metadata."""
+    try:
+        with yt_dlp.YoutubeDL(ydl_options(job_dir, settings)) as ydl:
+            info = ydl.extract_info(url, download=True)
+    except yt_dlp.utils.YoutubeDLError as e:
+        raise IngestError(f"yt-dlp failed for {url}: {e}") from e
+    if info is None:
+        raise IngestError(f"yt-dlp returned no info for {url}")
+
+    downloads = info.get("requested_downloads") or []
+    if not downloads or not Path(downloads[0].get("filepath", "")).is_file():
+        raise IngestError(f"yt-dlp reported no downloaded file for {url}")
+    media = Path(downloads[0]["filepath"])
+
+    thumbnail = job_dir / "thumbnail.jpg"
+    comments = [
+        {k: c.get(k) for k in _COMMENT_FIELDS}
+        for c in (info.get("comments") or [])[: settings.max_comments]
+    ]
+    meta = {
+        "title": info.get("title"),
+        "description": info.get("description"),
+        "chapters": info.get("chapters") or [],
+        "comments": comments,
+        "thumbnail": str(thumbnail) if thumbnail.is_file() else None,
+        "upload_date": info.get("upload_date"),
+        "uploader": info.get("uploader"),
+        "webpage_url": info.get("webpage_url") or url,
+    }
+    log.info(
+        "downloaded",
+        extra={
+            "url": url,
+            "file": str(media),
+            "format": info.get("format_id"),
+            "chapters": len(meta["chapters"]),
+            "comments": len(comments),
+        },
+    )
+    return media, meta
