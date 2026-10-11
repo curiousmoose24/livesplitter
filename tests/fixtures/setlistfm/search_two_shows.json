@@ -1,0 +1,50 @@
+{
+  "type": "setlists",
+  "itemsPerPage": 20,
+  "page": 1,
+  "total": 3,
+  "setlist": [
+    {
+      "id": "63d6a2b1",
+      "eventDate": "14-06-2019",
+      "artist": {"mbid": "00000000-0000-4000-8000-000000000001", "name": "The Example Band"},
+      "venue": {
+        "id": "v1", "name": "Fictional Festival Main Stage",
+        "city": {"id": "c1", "name": "Springfield", "country": {"code": "US", "name": "United States"}}
+      },
+      "sets": {"set": [{"song": [{"name": "Opening Number"}, {"name": "Festival Hit"}]}]}
+    },
+    {
+      "id": "73d6a2b5",
+      "eventDate": "14-06-2019",
+      "artist": {"mbid": "00000000-0000-4000-8000-000000000001", "name": "The Example Band"},
+      "venue": {
+        "id": "v2", "name": "The Imaginary Ballroom",
+        "city": {"id": "c2", "name": "Shelbyville", "country": {"code": "US", "name": "United States"}}
+      },
+      "tour": {"name": "Made Up Tour"},
+      "sets": {
+        "set": [
+          {
+            "song": [
+              {"name": "Intro Theme", "tape": true},
+              {"name": "Song A"},
+              {"name": "Song B", "info": "first time since 2015"},
+              {"name": ""},
+              {"name": "Borrowed Tune", "cover": {"mbid": "00000000-0000-4000-8000-000000000002", "name": "Other Artist"}}
+            ]
+          },
+          {"name": "Encore", "encore": 1, "song": [{"name": "Song C"}]},
+          {"encore": 2, "song": [{"name": "Song D"}, {"name": "Outro Music", "tape": true}]}
+        ]
+      }
+    },
+    {
+      "id": "83d6a2b9",
+      "eventDate": "14-06-2019",
+      "artist": {"mbid": "00000000-0000-4000-8000-000000000001", "name": "The Example Band"},
+      "venue": {"id": "v3", "name": "Some Radio Studio", "city": {"id": "c3", "name": "Capital City"}},
+      "sets": {"set": []}
+    }
+  ]
+}

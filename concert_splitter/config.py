@@ -71,7 +71,9 @@ class Settings(BaseSettings):
 
     # External services
     setlistfm_api_key: SecretStr | None = None
+    # MusicBrainz asks for contact info: "app/version ( url-or-email )".
     musicbrainz_user_agent: str = "concert-splitter/0.1"
+    setlistfm_include_tapes: bool = False  # keep tape/intro entries from setlist.fm
 
     # Hardware
     device: Device = "auto"

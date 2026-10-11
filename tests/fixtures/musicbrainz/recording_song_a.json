@@ -1,0 +1,68 @@
+{
+  "created": "2026-01-01T00:00:00.000Z",
+  "count": 9,
+  "offset": 0,
+  "recordings": [
+    {
+      "id": "aaaaaaaa-0000-4000-8000-000000000001", "score": 100, "title": "Song A", "length": 240000,
+      "artist-credit": [{"name": "The Example Band", "artist": {"id": "x", "name": "The Example Band"}}],
+      "releases": [{"id": "r1", "title": "First Album", "status": "Official",
+                    "release-group": {"id": "g1", "primary-type": "Album"}}]
+    },
+    {
+      "id": "aaaaaaaa-0000-4000-8000-000000000002", "score": 100, "title": "Song A", "length": 242000,
+      "artist-credit": [{"name": "The Example Band", "artist": {"id": "x", "name": "The Example Band"}}],
+      "releases": [{"id": "r2", "title": "Song A", "status": "Official",
+                    "release-group": {"id": "g2", "primary-type": "Single"}}]
+    },
+    {
+      "id": "aaaaaaaa-0000-4000-8000-000000000003", "score": 98, "title": "Song A", "length": 251000,
+      "artist-credit": [{"name": "The Example Band", "artist": {"id": "x", "name": "The Example Band"}}],
+      "releases": [{"id": "r3", "title": "Greatest Hits", "status": "Official",
+                    "release-group": {"id": "g3", "primary-type": "Album", "secondary-types": ["Compilation"]}}]
+    },
+    {
+      "id": "aaaaaaaa-0000-4000-8000-000000000004", "score": 97, "title": "Song A", "length": 420000,
+      "artist-credit": [{"name": "The Example Band", "artist": {"id": "x", "name": "The Example Band"}}],
+      "releases": [{"id": "r4", "title": "Alive Somewhere", "status": "Official",
+                    "release-group": {"id": "g4", "primary-type": "Album", "secondary-types": ["Live"]}}]
+    },
+    {
+      "id": "aaaaaaaa-0000-4000-8000-000000000005", "score": 96, "title": "Song A", "length": 150000,
+      "disambiguation": "demo",
+      "artist-credit": [{"name": "The Example Band", "artist": {"id": "x", "name": "The Example Band"}}],
+      "releases": [{"id": "r5", "title": "First Album (Deluxe)", "status": "Official",
+                    "release-group": {"id": "g5", "primary-type": "Album"}}]
+    },
+    {
+      "id": "aaaaaaaa-0000-4000-8000-000000000006", "score": 95, "title": "Song A", "length": 380000,
+      "artist-credit": [{"name": "The Example Band", "artist": {"id": "x", "name": "The Example Band"}}],
+      "releases": [{"id": "r6", "title": "Song A Remixes", "status": "Official",
+                    "release-group": {"id": "g6", "primary-type": "EP", "secondary-types": ["Remix"]}}]
+    },
+    {
+      "id": "aaaaaaaa-0000-4000-8000-000000000007", "score": 90, "title": "Song A (Extended Club Mix)", "length": 480000,
+      "artist-credit": [{"name": "The Example Band", "artist": {"id": "x", "name": "The Example Band"}}],
+      "releases": [{"id": "r7", "title": "Club Night", "status": "Official",
+                    "release-group": {"id": "g7", "primary-type": "Single"}}]
+    },
+    {
+      "id": "aaaaaaaa-0000-4000-8000-000000000008", "score": 88, "title": "Song A", "length": 199000,
+      "artist-credit": [{"name": "A Different Band", "artist": {"id": "y", "name": "A Different Band"}}],
+      "releases": [{"id": "r8", "title": "Unrelated", "status": "Official",
+                    "release-group": {"id": "g8", "primary-type": "Album"}}]
+    },
+    {
+      "id": "aaaaaaaa-0000-4000-8000-000000000009", "score": 85, "title": "Song A", "length": 260000,
+      "artist-credit": [{"name": "The Example Band", "artist": {"id": "x", "name": "The Example Band"}}],
+      "releases": [{"id": "r9", "title": "Taped Off The Radio", "status": "Bootleg",
+                    "release-group": {"id": "g9", "primary-type": "Album"}}]
+    },
+    {
+      "id": "aaaaaaaa-0000-4000-8000-000000000010", "score": 80, "title": "Song A",
+      "artist-credit": [{"name": "The Example Band", "artist": {"id": "x", "name": "The Example Band"}}],
+      "releases": [{"id": "r10", "title": "First Album", "status": "Official",
+                    "release-group": {"id": "g1", "primary-type": "Album"}}]
+    }
+  ]
+}

@@ -1,0 +1,12 @@
+{
+  "count": 1,
+  "offset": 0,
+  "recordings": [
+    {
+      "id": "bbbbbbbb-0000-4000-8000-000000000001", "score": 100, "title": "Song B", "length": 300000,
+      "artist-credit": [{"name": "The Example Band", "artist": {"id": "x", "name": "The Example Band"}}],
+      "releases": [{"id": "r1", "title": "Alive Somewhere", "status": "Official",
+                    "release-group": {"id": "g4", "primary-type": "Album", "secondary-types": ["Live"]}}]
+    }
+  ]
+}
