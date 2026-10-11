@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Literal
 
-from pydantic import SecretStr
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Fixed hop of the shared frame grid (10 frames/s). Deliberately a constant, not a
@@ -42,6 +42,32 @@ class Settings(BaseSettings):
     # Ingest (YouTube comments are slow to fetch, so they are opt-in and capped)
     fetch_comments: bool = False
     max_comments: int = 500
+
+    # Source timestamps (regexes, matched case-insensitively against entry titles).
+    # Entries whose title matches a non-song pattern are dropped from the setlist.
+    nonsong_title_patterns: list[str] = Field(
+        default_factory=lambda: [
+            r"^\s*(intro(duction)?|outro)\b",
+            r"\b(encore|set)\s*break\b",
+            r"\bintermission\b",
+            r"\bcrowd\b",
+            r"\bapplause\b",
+            r"\btuning\b",
+            r"\bbanter\b",
+            r"\bsound\s*check\b",
+            r"\bpre-?show\b",
+            r"^\s*(start|end|credits|countdown)\s*$",
+        ]
+    )
+    # Trailing leftovers stripped from titles, applied until none match. Empty list = keep all.
+    title_strip_patterns: list[str] = Field(
+        default_factory=lambda: [
+            r"\s*[(\[][^)\]]*\bcover\b[^)\]]*[)\]]\s*$",
+            r"\s*[(\[]\s*live\b[^)\]]*[)\]]\s*$",
+            r"\s*[(\[]\s*(new song|debut|world premiere|first time live|unreleased)"
+            r"[^)\]]*[)\]]\s*$",
+        ]
+    )
 
     # External services
     setlistfm_api_key: SecretStr | None = None

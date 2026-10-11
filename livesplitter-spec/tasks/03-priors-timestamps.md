@@ -4,7 +4,7 @@
 Extract a setlist with start times from the source metadata: chapters, the description, and comments. When the timestamps are complete, the decision engine (task 07) only has to refine cut positions.
 
 ## Scope
-Put this in `concert_splitter/priors/timestamps.py`, with one entry point: `priors_from_source(assets) -> Priors | None`.
+Put this in `concert_splitter/priors/timestamps.py`, with one entry point: `priors_from_source(assets, job=None, settings=None) -> Priors | None`. `job` supplies the overrides and `settings` the configurable patterns; both are optional, so `priors_from_source(assets)` also works. Returns `None` only when the source has neither a usable list nor any artist, date or venue metadata.
 
 1. **Chapters**
    - If the source has 3 or more chapters, use them.

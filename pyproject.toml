@@ -40,3 +40,8 @@ select = ["E", "F", "W", "I", "UP", "B", "SIM", "RUF"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["concert_splitter"]
+
+[tool.ruff.lint.per-file-ignores]
+# Setlist parsing matches en/em dashes and typographic quotes on purpose.
+"concert_splitter/priors/timestamps.py" = ["RUF001"]
+"tests/priors/test_timestamps.py" = ["RUF001"]

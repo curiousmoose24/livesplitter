@@ -1,0 +1,414 @@
+"""Setlist priors from the source's own metadata: chapters, description, comments (task 03)."""
+
+from __future__ import annotations
+
+import calendar
+import datetime as dt
+import itertools
+import logging
+import re
+import unicodedata
+from collections.abc import Iterable
+from dataclasses import dataclass, field
+from typing import Any, Literal
+
+from concert_splitter.config import Settings
+from concert_splitter.models import AudioAssets, Job, Priors, SetlistEntry
+
+log = logging.getLogger(__name__)
+
+MIN_ENTRIES = 3
+
+CandidateSource = Literal["chapters", "description", "comments"]
+
+# ---------------------------------------------------------------------------
+# Timestamp lines
+# ---------------------------------------------------------------------------
+
+# m:ss, mm:ss, mmm:ss (long shows written in minutes) or h:mm:ss, optionally bracketed.
+# Not part of a longer number, and not a clock time ("doors 8:30pm").
+_TS_RE = re.compile(
+    r"(?<![\d:])[\[(]?\s*(?P<ts>\d{1,3}(?::[0-5]\d){1,2})\s*[\])]?(?![\d:])(?!\s*[ap]\.?m\b)",
+    re.IGNORECASE,
+)
+_RANGE_SEP_RE = re.compile(r"\s*(?:[-–—~]|to)\s*", re.IGNORECASE)
+_NUMBERING_RE = re.compile(r"^(?:#\s*\d{1,3}\b|\d{1,3}\s*(?:[.)\]:](?!\d)|[-–—](?=\s)))\s*")
+_BARE_NUMBER_RE = re.compile(r"#?\d{1,3}")
+_EDGE_CHARS = frozenset(" \t-–—|:•·*>~=→»►▶▸♪♫,;/\\")
+_QUOTES = {'"': '"', "“": "”", "'": "'", "‘": "’", "«": "»"}
+
+
+def parse_ts(text: str) -> float | None:
+    """``m:ss`` / ``mmm:ss`` / ``h:mm:ss`` to seconds, or None if malformed."""
+    parts = text.split(":")
+    if len(parts) == 3 and len(parts[0]) > 2:
+        return None
+    seconds = 0
+    for part in parts:
+        seconds = seconds * 60 + int(part)
+    return float(seconds)
+
+
+def _is_edge(ch: str) -> bool:
+    return ch in _EDGE_CHARS or unicodedata.category(ch) in {"So", "Sk", "Cf", "Mn"}
+
+
+def _strip_edges(s: str) -> str:
+    i, j = 0, len(s)
+    while i < j and _is_edge(s[i]):
+        i += 1
+    while j > i and _is_edge(s[j - 1]):
+        j -= 1
+    return s[i:j]
+
+
+def clean_title(raw: str, strip_patterns: Iterable[re.Pattern[str]] = ()) -> str:
+    """Remove bullets, separators, list numbering, quotes and configured trailing leftovers."""
+    s = _strip_edges(raw.strip())
+    s = _strip_edges(_NUMBERING_RE.sub("", s, count=1))
+    if _BARE_NUMBER_RE.fullmatch(s):
+        return ""
+    if len(s) >= 2 and _QUOTES.get(s[0]) == s[-1]:
+        s = s[1:-1].strip()
+    patterns = list(strip_patterns)
+    changed = True
+    while changed and s:
+        changed = False
+        for p in patterns:
+            stripped = p.sub("", s).strip()
+            if stripped != s and stripped:
+                s, changed = _strip_edges(stripped), True
+    return s
+
+
+def _parse_line(line: str, strip_patterns: list[re.Pattern[str]]) -> list[tuple[float, str]]:
+    # Collapse "start - end" ranges into one span that keeps the start time.
+    spans: list[tuple[int, int, float]] = []
+    for m in _TS_RE.finditer(line):
+        t = parse_ts(m.group("ts"))
+        if t is None:
+            continue
+        if spans and _RANGE_SEP_RE.fullmatch(line[spans[-1][1] : m.start()]):
+            start, _, t0 = spans[-1]
+            spans[-1] = (start, m.end(), t0)
+        else:
+            spans.append((m.start(), m.end(), t))
+    if not spans:
+        return []
+
+    pieces = (
+        [line[: spans[0][0]]]
+        + [line[a[1] : b[0]] for a, b in itertools.pairwise(spans)]
+        + [line[spans[-1][1] :]]
+    )
+    titles = [clean_title(p, strip_patterns) for p in pieces]
+    times = [t for _, _, t in spans]
+    if len(spans) == 1:
+        # Title after the timestamp unless only the text before it is non-empty.
+        title = titles[1] or titles[0]
+        return [(times[0], title)] if title else []
+    # Several timestamps on one line: an inline list. Titles follow the timestamps,
+    # unless the line ends on a timestamp and starts with text.
+    title_before = bool(titles[0]) and not titles[-1]
+    chosen = titles[:-1] if title_before else titles[1:]
+    return [(t, title) for t, title in zip(times, chosen, strict=True) if title]
+
+
+def parse_timestamp_lines(
+    text: str | None, strip_patterns: Iterable[re.Pattern[str]] = ()
+) -> list[tuple[float, str]]:
+    """All ``(start_s, title)`` pairs found in ``text``, in order of appearance."""
+    if not text:
+        return []
+    patterns = list(strip_patterns)
+    out: list[tuple[float, str]] = []
+    for line in text.splitlines():
+        out.extend(_parse_line(line, patterns))
+    return out
+
+
+# ---------------------------------------------------------------------------
+# Candidate lists
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class Candidate:
+    source: CandidateSource
+    entries: list[tuple[float, str]]
+    likes: int = 0
+    origin: str = ""  # comment id etc., for logging
+    notes: list[str] = field(default_factory=list)
+
+
+def _is_nonsong(title: str, patterns: list[re.Pattern[str]]) -> bool:
+    return any(p.search(title) for p in patterns)
+
+
+def qualify(
+    entries: list[tuple[float, str]], duration_s: float, nonsong: list[re.Pattern[str]]
+) -> tuple[list[tuple[float, str]] | None, str]:
+    """Filter non-song entries, then validate. Returns ``(entries | None, reason)``."""
+    times = [t for t, _ in entries]
+    if any(b <= a for a, b in itertools.pairwise(times)):
+        return None, "not strictly increasing"
+    songs = [(t, title) for t, title in entries if not _is_nonsong(title, nonsong)]
+    if len(songs) < MIN_ENTRIES:
+        return None, f"only {len(songs)} song entries"
+    if songs[-1][0] >= duration_s:
+        return None, f"last start {songs[-1][0]:.0f}s beyond duration {duration_s:.0f}s"
+    return songs, "ok"
+
+
+def _candidates(meta: dict[str, Any], strip: list[re.Pattern[str]]) -> Iterable[Candidate]:
+    chapters = meta.get("chapters") or []
+    if len(chapters) >= MIN_ENTRIES:
+        entries = []
+        for c in chapters:
+            title = clean_title(c.get("title") or "", strip)
+            if title:
+                entries.append((float(c["start_time"]), title))
+        yield Candidate("chapters", entries)
+    yield Candidate("description", parse_timestamp_lines(meta.get("description"), strip))
+    for c in meta.get("comments") or []:
+        if c.get("parent", "root") != "root":
+            continue  # replies quote and correct the setlist; the top-level comment is the list
+        yield Candidate(
+            "comments",
+            parse_timestamp_lines(c.get("text"), strip),
+            likes=int(c.get("like_count") or 0),
+            origin=str(c.get("id", "")),
+        )
+
+
+def choose_candidate(
+    meta: dict[str, Any], duration_s: float, settings: Settings
+) -> Candidate | None:
+    """Chapters, then description, then the comment with the most entries (ties: likes)."""
+    strip = [re.compile(p, re.IGNORECASE) for p in settings.title_strip_patterns]
+    nonsong = [re.compile(p, re.IGNORECASE) for p in settings.nonsong_title_patterns]
+    best_comment: Candidate | None = None
+    for cand in _candidates(meta, strip):
+        if not cand.entries:
+            continue
+        songs, reason = qualify(cand.entries, duration_s, nonsong)
+        if songs is None:
+            log.info(
+                "timestamp candidate rejected",
+                extra={"source": cand.source, "origin": cand.origin, "reason": reason,
+                       "n_raw": len(cand.entries)},
+            )  # fmt: skip
+            continue
+        cand.entries = songs
+        if cand.source != "comments":
+            return cand
+        if best_comment is None or (len(songs), cand.likes) > (
+            len(best_comment.entries),
+            best_comment.likes,
+        ):
+            best_comment = cand
+    return best_comment
+
+
+# ---------------------------------------------------------------------------
+# Artist / date / venue from the title
+# ---------------------------------------------------------------------------
+
+_MONTHS: dict[str, int] = {}
+for _i in range(1, 13):
+    _MONTHS[calendar.month_name[_i].lower()] = _i
+    _MONTHS[calendar.month_abbr[_i].lower()] = _i
+_MONTHS["sept"] = 9
+_MONTH_RE = "|".join(sorted(_MONTHS, key=len, reverse=True))
+
+_DATE_RES: list[tuple[re.Pattern[str], str]] = [
+    (re.compile(r"(?<!\d)(\d{4})[-./](\d{1,2})[-./](\d{1,2})(?!\d)"), "ymd"),
+    (re.compile(r"(?<!\d)(\d{1,2})[-./](\d{1,2})[-./](\d{4})(?!\d)"), "dmy"),
+    (
+        re.compile(rf"\b({_MONTH_RE})\.?\s+(\d{{1,2}})(?:st|nd|rd|th)?,?\s+(\d{{4}})\b", re.I),
+        "mdy_name",
+    ),
+    (
+        re.compile(
+            rf"\b(\d{{1,2}})(?:st|nd|rd|th)?\s+(?:of\s+)?({_MONTH_RE})\.?,?\s+(\d{{4}})\b", re.I
+        ),
+        "dmy_name",
+    ),
+]
+
+_NOISE = (
+    r"full|complete|entire|concert|show|set|performance|gig|hd|4k|\d{3,4}p|pro-?shot|official"
+    r"|multi-?cam|remaster(?:ed)?|audio|video|soundboard|sbd|aud|matrix|live(?:stream)?|stream"
+    r"|webcast|broadcast"
+)
+_VENUE_BRACKET_RE = re.compile(r"[(\[]([^)\]]*(?:\blive\s+(?:at|from|in)\b|@)[^)\]]*)[)\]]", re.I)
+_BRACKET_RE = re.compile(r"[(\[]([^)\]]*)[)\]]")
+_NOISE_WORD_RE = re.compile(rf"\b(?:{_NOISE})\b", re.I)
+_NOISE_PHRASE_RE = re.compile(
+    r"\b(?:full|complete|entire)\s+(?:live\s+)?(?:concert|show|set|performance|gig)\b"
+    r"|\b(?:hd|4k|\d{3,4}p|pro-?shot|multi-?cam)\b",
+    re.I,
+)
+_YEAR_RE = re.compile(r"(?<!\d)(?:19|20)\d{2}(?!\d)")
+_SEP_RE = re.compile(r"\s+[-–—|]\s+|\s*\|\s*|\s*//\s*")
+_MARKERS = [
+    (re.compile(r"\blive\s+(?:at|from)\b", re.I), "venue"),
+    (re.compile(r"@"), "venue"),
+    (re.compile(r"\blive\s+in\b", re.I), "city"),
+]
+
+
+@dataclass
+class TitleInfo:
+    artist: str | None = None
+    date: dt.date | None = None
+    venue: str | None = None
+    city: str | None = None
+
+
+def _make_date(y: int, m: int, d: int) -> dt.date | None:
+    try:
+        return dt.date(y, m, d)
+    except ValueError:
+        return None
+
+
+def extract_date(text: str) -> tuple[dt.date | None, str]:
+    """First recognizable full date in ``text``, and the text with it removed."""
+    for regex, kind in _DATE_RES:
+        for m in regex.finditer(text):
+            a, b, c = m.groups()
+            if kind == "ymd":
+                date = _make_date(int(a), int(b), int(c))
+            elif kind == "dmy":
+                x, y = int(a), int(b)
+                # Day first by default; a month > 12 means the writer put the month first.
+                date = _make_date(int(c), x, y) if y > 12 else _make_date(int(c), y, x)
+            elif kind == "mdy_name":
+                date = _make_date(int(c), _MONTHS[a.lower()], int(b))
+            else:
+                date = _make_date(int(c), _MONTHS[b.lower()], int(a))
+            if date is not None:
+                return date, text[: m.start()] + " " + text[m.end() :]
+    return None, text
+
+
+def _tidy(s: str | None) -> str | None:
+    if s is None:
+        return None
+    s = re.sub(r"\s+", " ", s)
+    s = _strip_edges(s.strip(" ,.-–—|:()[]"))
+    return s or None
+
+
+def parse_title(title: str | None) -> TitleInfo:
+    """Best-effort artist / date / venue / city from a video or file title."""
+    if not title:
+        return TitleInfo()
+    s = title.replace("_", " ")
+    date, s = extract_date(s)
+    s = _VENUE_BRACKET_RE.sub(lambda m: f" - {m.group(1)} - ", s)
+    s = _BRACKET_RE.sub(lambda m: " " if _NOISE_WORD_RE.search(m.group(1)) or
+                        _YEAR_RE.fullmatch(m.group(1).strip()) else m.group(0), s)  # fmt: skip
+    s = _NOISE_PHRASE_RE.sub(" ", s)
+    s = _YEAR_RE.sub(" ", s)
+
+    info = TitleInfo(date=date)
+    for regex, kind in _MARKERS:
+        m = regex.search(s)
+        if not m:
+            continue
+        info.artist = _tidy(re.sub(r"\blive\b\s*$", "", s[: m.start()].strip(), flags=re.I))
+        rest = _SEP_RE.split(s[m.end() :])[0]
+        rest = _BRACKET_RE.split(rest)[0]
+        place, _, city = rest.partition(",")
+        if kind == "city":
+            info.city = _tidy(place)
+        else:
+            info.venue = _tidy(place)
+            info.city = _tidy(city.split(",")[0]) if city else None
+        return info
+
+    parts = [p for p in (_tidy(x) for x in _SEP_RE.split(s)) if p]
+    parts = [p for p in parts if not re.fullmatch(r"(?:live|in concert)", p, re.I)]
+    if parts:
+        info.artist = _tidy(re.sub(r"\s+live$", "", parts[0], flags=re.I))
+    # Taper style "Artist - Venue, City": only trust a bare segment when it has a comma.
+    if len(parts) > 1 and "," in parts[1]:
+        venue, _, city = parts[1].partition(",")
+        info.venue, info.city = _tidy(venue), _tidy(city.split(",")[0])
+    return info
+
+
+def _tag_info(tags: dict[str, Any]) -> TitleInfo:
+    artist = tags.get("album_artist") or tags.get("artist")
+    date = None
+    raw = str(tags.get("date") or "")
+    if raw:
+        date, _ = extract_date(raw)
+    return TitleInfo(artist=_tidy(str(artist)) if artist else None, date=date)
+
+
+# ---------------------------------------------------------------------------
+# Entry point
+# ---------------------------------------------------------------------------
+
+
+def priors_from_source(
+    assets: AudioAssets, job: Job | None = None, settings: Settings | None = None
+) -> Priors | None:
+    """Setlist with known start times from chapters / description / comments.
+
+    Returns None when the source carries neither a usable setlist nor any album metadata.
+    ``job.overrides`` always win over metadata parsed from tags or the title.
+    """
+    settings = settings or Settings()
+    meta = assets.source_meta
+    cand = choose_candidate(meta, assets.duration_s, settings)
+
+    from_title = parse_title(meta.get("title"))
+    from_tags = _tag_info(meta.get("tags") or {})
+    overrides = job.overrides if job and job.overrides else None
+    fields: dict[str, Any] = {}
+    for name in ("artist", "date", "venue", "city"):
+        fields[name] = next(
+            (
+                v
+                for v in (
+                    getattr(overrides, name, None),
+                    getattr(from_tags, name),
+                    getattr(from_title, name),
+                )
+                if v is not None
+            ),
+            None,
+        )
+
+    if cand is None and not any(fields.values()):
+        log.info("no source timestamps or metadata")
+        return None
+
+    entries = [
+        SetlistEntry(position=i, title=title, known_start_s=t)
+        for i, (t, title) in enumerate(cand.entries if cand else [], start=1)
+    ]
+    priors = Priors(
+        **fields,
+        entries=entries,
+        source=cand.source if cand else "none",
+        complete_timestamps=bool(entries) and all(e.known_start_s is not None for e in entries),
+    )
+    log.info(
+        "source priors",
+        extra={
+            "source": priors.source,
+            "origin": cand.origin if cand else "",
+            "n_entries": len(entries),
+            "complete": priors.complete_timestamps,
+            "artist": priors.artist,
+            "date": priors.date.isoformat() if priors.date else None,
+            "venue": priors.venue,
+            "city": priors.city,
+        },
+    )
+    return priors
