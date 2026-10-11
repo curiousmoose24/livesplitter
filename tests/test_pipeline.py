@@ -18,8 +18,9 @@ def test_run_unimplemented_stage_raises(monkeypatch: pytest.MonkeyPatch) -> None
         duration_s=60.0,
     )
     monkeypatch.setattr(pipeline, "ingest", lambda _job, _settings: assets)
+    monkeypatch.setattr(pipeline, "sound_event_signals", lambda *_a: SignalSet())
     job = Job(source="/input/show.flac", kind=SourceKind.audio_file)
-    with pytest.raises(NotImplementedError, match="task 05"):
+    with pytest.raises(NotImplementedError, match="task 06"):
         pipeline.run(job, Settings())
 
 

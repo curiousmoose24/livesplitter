@@ -8,7 +8,7 @@ Put this in `docker/`.
 
 1. **Base image:** start from `nvidia/cuda:<12.x>-cudnn-runtime-ubuntu22.04`, or from `python:3.11-slim` plus the CUDA wheels.
    - **Pascal check, do this first:** the GTX 1080 is compute capability sm_61, and recent PyTorch CUDA builds have been dropping Pascal-era cards. Pin a torch and CUDA wheel combination that still ships sm_61 kernels.
-   - Verify this in the image with `torch.cuda.get_arch_list()`, and fail the build check if `sm_61` is missing.
+   - Verify this in the image with `torch.cuda.get_arch_list()`, and fail the build check if no kernels run on sm_61. Note from task 05: builds list `sm_60`, not `sm_61`, and sm_60 kernels run on sm_61 (same major version). torch 2.14.1+cu126 works on the GTX 1080. Use `concert_splitter.signals.device.cuda_problem()`, which applies that rule.
    - Do the same check for faster-whisper's CTranslate2 build. It is used in task 13.
 2. **System packages:** `ffmpeg` and `flac`.
    - Install yt-dlp with pip and upgrade it on container start (`CS_UPDATE_YTDLP=true`), because YouTube breaks old versions.

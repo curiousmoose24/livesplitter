@@ -158,3 +158,12 @@ def analysis_wav_cmd(src: Path, stream_index: int, dst: Path) -> list[str]:
         "-map_metadata", "-1", "-f", "wav",
         str(dst),
     ]  # fmt: skip
+
+
+def decode_pcm_cmd(src: Path, sample_rate: int) -> list[str]:
+    """Decode to mono float32 PCM on stdout (analysis only; nothing is written)."""
+    return [
+        "ffmpeg", "-nostdin", "-hide_banner", "-nostats", "-loglevel", "error",
+        "-i", str(src), "-map", "0:a:0", "-vn", "-sn", "-dn",
+        "-ac", "1", "-ar", str(sample_rate), "-f", "f32le", "-",
+    ]  # fmt: skip

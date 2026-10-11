@@ -75,6 +75,14 @@ class Settings(BaseSettings):
     musicbrainz_user_agent: str = "concert-splitter/0.1"
     setlistfm_include_tapes: bool = False  # keep tape/intro entries from setlist.fm
 
+    # Sound events (task 05). Windows of ``events_window_s`` every ``events_hop_s``;
+    # a hop coarser than the 0.1 s grid is interpolated onto it.
+    events_model: Literal["panns_cnn14_16k"] = "panns_cnn14_16k"
+    events_window_s: float = Field(default=1.0, ge=0.32, le=10.0)
+    # None = auto: 0.1 s on CUDA; 0.5 s on CPU (2 h show: ~3 min instead of ~16 min).
+    events_hop_s: float | None = Field(default=None, ge=0.01, le=2.0)
+    events_batch_size: int = Field(default=128, ge=1)  # GTX 1080: ~45 s per 2 h show
+
     # Hardware
     device: Device = "auto"
 

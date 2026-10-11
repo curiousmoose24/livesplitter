@@ -9,3 +9,6 @@ build/
 # runtime state if run outside Docker
 config/
 work/
+
+# Model weights for local tests (production: config_dir/models)
+.models/
