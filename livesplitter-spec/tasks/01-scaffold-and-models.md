@@ -1,0 +1,82 @@
+# Task 01 — Scaffold, shared models, config
+
+## Goal
+Create the package skeleton, the shared data models every other task depends on, and the settings object.
+
+## Scope
+1. `pyproject.toml`:
+   - package `concert_splitter`
+   - pytest
+   - ruff config
+2. `concert_splitter/models.py`, using pydantic v2 models:
+   - `SourceKind` — an enum with the values `youtube`, `video_file`, `audio_file`.
+   - `Job` — fields:
+     - `id`
+     - `source` (str: path or URL)
+     - `kind: SourceKind`
+     - `status`
+     - `created_at`
+     - `overrides` (optional: artist, date, venue, city)
+   - `AudioAssets` — fields:
+     - `analysis_wav: Path` (mono, 22050 Hz)
+     - `source_audio: Path` (original stream, untouched)
+     - `source_codec: str`
+     - `duration_s: float`
+     - `source_meta: dict` (title, description, chapters, comments, thumbnail path)
+   - `SetlistEntry` — fields:
+     - `position: int`
+     - `title: str`
+     - `expected_duration_s: float | None`
+     - `known_start_s: float | None`
+     - `mbid: str | None`
+   - `Priors` — fields:
+     - `artist`, `date`, `venue`, `city`
+     - `entries: list[SetlistEntry]`
+     - `source: Literal["chapters","description","comments","setlistfm","none"]`
+     - `complete_timestamps: bool`
+   - `SignalSet` — fields:
+     - `frame_hop_s`
+     - a dict of name → 1-D numpy array, aligned to the same frame grid
+     - must be serializable to `.npz`
+   - `Boundary` — fields:
+     - `time_s`
+     - `confidence: float` (0–1)
+     - `reasons: list[str]`
+   - `Segment` — fields:
+     - `index`
+     - `start_s`, `end_s`
+     - `kind: Literal["song","banter"]`
+     - `title`
+     - `confidence`
+   - `SplitPlan` — fields:
+     - `job_id`
+     - `segments: list[Segment]`
+     - `boundaries: list[Boundary]`
+     - `priors: Priors`
+3. `concert_splitter/config.py`, a pydantic-settings `Settings` with env prefix `CS_`:
+   - **Paths:** `input_dir`, `output_dir`, `config_dir`, `work_dir`
+   - **Timing:**
+     - `FRAME_HOP_S = 0.1`
+     - `min_song_s = 90`
+     - `duration_tolerance = 0.4`
+     - `snap_window_s = 3.0`
+   - **Gap policy:** `gap_policy: Literal["to_previous","to_next","separate_if_long"] = "to_previous"`
+   - **Banter:** `banter_separate_min_s = 45`
+   - **Export:** `auto_export_min_confidence: float | None = None`
+   - **External services:**
+     - `setlistfm_api_key`
+     - `musicbrainz_user_agent`
+   - **Hardware:** `device: Literal["auto","cuda","cpu"] = "auto"`
+4. Empty subpackages matching the layout in `CLAUDE.md`, each with an `__init__.py`.
+5. Pipeline stub `concert_splitter/pipeline.py`:
+   ```
+   run(job) -> SplitPlan  # ingest → priors → signals → decide
+   export(plan, assets, settings) -> list[Path]  # matches task 09
+   ```
+   `analyze(job) -> (SplitPlan, AudioAssets)` is also exposed so callers (task 10) keep the assets that export needs.
+   Each stage calls a function that later tasks implement. Until then the stubs raise `NotImplementedError`.
+
+## Acceptance criteria
+- `pip install -e .` works.
+- `pytest` passes, with a test that round-trips every model through JSON.
+- `SignalSet` saves to and loads from `.npz` without loss.

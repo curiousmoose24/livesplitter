@@ -1,0 +1,52 @@
+"""End-to-end pipeline: ingest → priors → signals → decide, then export.
+
+Each stage is a function owned by a later task; until implemented they raise
+``NotImplementedError``.
+"""
+
+from __future__ import annotations
+
+import logging
+from pathlib import Path
+
+from concert_splitter.config import Settings
+from concert_splitter.decide.align import align
+from concert_splitter.decide.segments import build_plan
+from concert_splitter.export import export as export_plan
+from concert_splitter.ingest import ingest
+from concert_splitter.log import stage_timer
+from concert_splitter.models import AudioAssets, Job, SignalSet, SplitPlan
+from concert_splitter.priors.online import build_priors
+from concert_splitter.signals.events import sound_event_signals
+from concert_splitter.signals.structure import structure_signals
+
+log = logging.getLogger(__name__)
+
+
+def compute_signals(assets: AudioAssets, settings: Settings) -> SignalSet:
+    return sound_event_signals(assets, settings).merge(structure_signals(assets, settings))
+
+
+def analyze(job: Job, settings: Settings | None = None) -> tuple[SplitPlan, AudioAssets]:
+    """Run every analysis stage; return the plan and the assets export needs."""
+    settings = settings or Settings()
+    with stage_timer(log, "ingest", job_id=job.id):
+        assets = ingest(job, settings)
+    with stage_timer(log, "priors", job_id=job.id):
+        priors = build_priors(assets, job, settings)
+    with stage_timer(log, "signals", job_id=job.id):
+        signals = compute_signals(assets, settings)
+    with stage_timer(log, "decide", job_id=job.id):
+        boundaries = align(priors, signals, assets.duration_s, settings)
+        plan = build_plan(job, priors, signals, boundaries, assets.duration_s, settings)
+    return plan, assets
+
+
+def run(job: Job, settings: Settings | None = None) -> SplitPlan:
+    return analyze(job, settings)[0]
+
+
+def export(plan: SplitPlan, assets: AudioAssets, settings: Settings | None = None) -> list[Path]:
+    settings = settings or Settings()
+    with stage_timer(log, "export", job_id=plan.job_id):
+        return export_plan(plan, assets, settings)

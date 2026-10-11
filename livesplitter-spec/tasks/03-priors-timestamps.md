@@ -1,0 +1,32 @@
+# Task 03 — Priors from source timestamps
+
+## Goal
+Extract a setlist with start times from the source metadata: chapters, the description, and comments. When the timestamps are complete, the decision engine (task 07) only has to refine cut positions.
+
+## Scope
+Put this in `concert_splitter/priors/timestamps.py`, with one entry point: `priors_from_source(assets) -> Priors | None`.
+
+1. **Chapters**
+   - If the source has 3 or more chapters, use them.
+   - Skip non-song chapters, i.e. titles that match patterns like `intro`, `encore break`, `crowd`, `tuning`. Keep this pattern list in config.
+2. **Description and comments**
+   - Parse `mm:ss` or `h:mm:ss` timestamp lines with a regex that tolerates:
+     - leading numbering (`1.`, `01 -`)
+     - bullets
+     - separators (`-`, `–`, `|`, `:`)
+     - the title appearing before or after the timestamp
+   - Strip leftovers from the title, such as trailing ` (cover)` or `[Live]`, but only when that is configurable.
+3. **Choosing a candidate list**
+   - A candidate list qualifies only if it has at least 3 entries, its times are strictly increasing, and the last time is less than the duration.
+   - Choose among qualifying lists in this order: chapters, then the description, then the comment with the most entries. Break ties by upvotes.
+4. **Building the result**
+   - Set `complete_timestamps=True` when every entry has a start time.
+   - Fill `known_start_s` for each entry.
+5. **Artist, date and venue**
+   - Parse them from the title using common patterns: `Artist - Live at Venue (YYYY)`, `Artist @ Venue, City DD/MM/YYYY`, and similar.
+   - Values in `job.overrides` always win.
+
+## Acceptance criteria
+- A table-driven test with at least 15 real-world-style description and comment formats. Write them as synthetic strings.
+- Lists that don't increase monotonically are rejected.
+- Picking the comment with the most entries works when there are several candidate comments.

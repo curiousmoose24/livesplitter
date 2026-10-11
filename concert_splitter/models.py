@@ -1,0 +1,200 @@
+"""Shared data models. Every pipeline stage consumes and produces these."""
+
+from __future__ import annotations
+
+import datetime as dt
+import math
+import uuid
+from enum import StrEnum
+from pathlib import Path
+from typing import Any, Literal, Self
+
+import numpy as np
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    field_serializer,
+    field_validator,
+    model_validator,
+)
+
+from concert_splitter.config import FRAME_HOP_S
+
+
+class SourceKind(StrEnum):
+    youtube = "youtube"
+    video_file = "video_file"
+    audio_file = "audio_file"
+
+
+class JobStatus(StrEnum):
+    queued = "queued"
+    ingesting = "ingesting"
+    analyzing = "analyzing"
+    awaiting_review = "awaiting_review"
+    exporting = "exporting"
+    done = "done"
+    failed = "failed"
+
+
+class JobOverrides(BaseModel):
+    """User-supplied album metadata. Always wins over anything inferred."""
+
+    artist: str | None = None
+    date: dt.date | None = None
+    venue: str | None = None
+    city: str | None = None
+
+
+class Job(BaseModel):
+    id: str = Field(default_factory=lambda: uuid.uuid4().hex)
+    source: str  # local path or URL
+    kind: SourceKind
+    status: JobStatus = JobStatus.queued
+    created_at: dt.datetime = Field(default_factory=lambda: dt.datetime.now(dt.UTC))
+    overrides: JobOverrides | None = None
+
+
+class AudioAssets(BaseModel):
+    analysis_wav: Path  # mono, 22050 Hz, 16-bit
+    source_audio: Path  # original stream, untouched
+    source_codec: str
+    duration_s: float = Field(gt=0)
+    # title, description, chapters, comments, thumbnail path, ...
+    source_meta: dict[str, Any] = Field(default_factory=dict)
+
+
+class SetlistEntry(BaseModel):
+    position: int = Field(ge=1)
+    title: str
+    expected_duration_s: float | None = None
+    known_start_s: float | None = None
+    mbid: str | None = None
+
+
+class Priors(BaseModel):
+    artist: str | None = None
+    date: dt.date | None = None
+    venue: str | None = None
+    city: str | None = None
+    entries: list[SetlistEntry] = Field(default_factory=list)
+    source: Literal["chapters", "description", "comments", "setlistfm", "none"] = "none"
+    complete_timestamps: bool = False
+
+
+_NPZ_HOP_KEY = "__frame_hop_s__"
+
+
+def frame_count(duration_s: float, frame_hop_s: float = FRAME_HOP_S) -> int:
+    """Number of frames covering ``duration_s`` on the shared grid."""
+    return math.ceil(round(duration_s / frame_hop_s, 6))
+
+
+class SignalSet(BaseModel):
+    """Named 1-D frame-level signals, all on the same ``frame_hop_s`` grid.
+
+    Arrays are stored as float32. JSON serializes them as lists; ``save``/``load``
+    use ``.npz`` and are lossless.
+    """
+
+    model_config = ConfigDict(arbitrary_types_allowed=True)
+
+    frame_hop_s: float = FRAME_HOP_S
+    signals: dict[str, np.ndarray] = Field(default_factory=dict)
+
+    @field_validator("signals", mode="before")
+    @classmethod
+    def _coerce_arrays(cls, value: Any) -> dict[str, np.ndarray]:
+        out: dict[str, np.ndarray] = {}
+        for name, arr in dict(value).items():
+            a = np.asarray(arr, dtype=np.float32)
+            if a.ndim != 1:
+                raise ValueError(f"signal {name!r} must be 1-D, got shape {a.shape}")
+            out[name] = a
+        return out
+
+    @model_validator(mode="after")
+    def _check_aligned(self) -> Self:
+        lengths = {name: len(a) for name, a in self.signals.items()}
+        if len(set(lengths.values())) > 1:
+            raise ValueError(f"signals are not on the same frame grid: {lengths}")
+        return self
+
+    @field_serializer("signals")
+    def _serialize_signals(self, signals: dict[str, np.ndarray]) -> dict[str, list[float]]:
+        return {name: a.tolist() for name, a in signals.items()}
+
+    @property
+    def n_frames(self) -> int:
+        return len(next(iter(self.signals.values()))) if self.signals else 0
+
+    def times(self) -> np.ndarray:
+        """Start time in seconds of each frame."""
+        return np.arange(self.n_frames, dtype=np.float64) * self.frame_hop_s
+
+    def __getitem__(self, name: str) -> np.ndarray:
+        return self.signals[name]
+
+    def __contains__(self, name: object) -> bool:
+        return name in self.signals
+
+    def merge(self, *others: SignalSet) -> SignalSet:
+        """Combine signal sets on the same grid. Later sets win on name clashes."""
+        merged = dict(self.signals)
+        for other in others:
+            if not math.isclose(other.frame_hop_s, self.frame_hop_s):
+                raise ValueError(f"frame hop mismatch: {self.frame_hop_s} vs {other.frame_hop_s}")
+            merged.update(other.signals)
+        return SignalSet(frame_hop_s=self.frame_hop_s, signals=merged)
+
+    def save(self, path: Path) -> None:
+        if _NPZ_HOP_KEY in self.signals:
+            raise ValueError(f"signal name {_NPZ_HOP_KEY!r} is reserved")
+        hop = np.array(self.frame_hop_s, dtype=np.float64)
+        with Path(path).open("wb") as f:
+            np.savez(f, **{_NPZ_HOP_KEY: hop}, **self.signals)
+
+    @classmethod
+    def load(cls, path: Path) -> SignalSet:
+        with np.load(path, allow_pickle=False) as data:
+            hop = float(data[_NPZ_HOP_KEY])
+            signals = {k: data[k] for k in data.files if k != _NPZ_HOP_KEY}
+        return cls(frame_hop_s=hop, signals=signals)
+
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, SignalSet):
+            return NotImplemented
+        return (
+            self.frame_hop_s == other.frame_hop_s
+            and self.signals.keys() == other.signals.keys()
+            and all(np.array_equal(a, other.signals[k]) for k, a in self.signals.items())
+        )
+
+
+class Boundary(BaseModel):
+    time_s: float = Field(ge=0)
+    confidence: float = Field(ge=0, le=1)
+    reasons: list[str] = Field(default_factory=list)
+
+
+class Segment(BaseModel):
+    index: int = Field(ge=0)
+    start_s: float = Field(ge=0)
+    end_s: float
+    kind: Literal["song", "banter"] = "song"
+    title: str
+    confidence: float = Field(ge=0, le=1)
+
+    @model_validator(mode="after")
+    def _check_order(self) -> Self:
+        if self.end_s <= self.start_s:
+            raise ValueError(f"segment end_s ({self.end_s}) must be after start_s ({self.start_s})")
+        return self
+
+
+class SplitPlan(BaseModel):
+    job_id: str
+    segments: list[Segment] = Field(default_factory=list)
+    boundaries: list[Boundary] = Field(default_factory=list)
+    priors: Priors
