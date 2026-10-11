@@ -275,6 +275,15 @@ def test_retry_after_header_honored(settings: Settings) -> None:
     assert slept == [7.0]
 
 
+@pytest.mark.parametrize(("header", "delay"), [("-5", 0.0), ("3600", 60.0), ("soon", 2.0)])
+def test_odd_retry_after_values(settings: Settings, header: str, delay: float) -> None:
+    session = Throttled([429, 404], headers={"Retry-After": header})
+    slept: list[float] = []
+    http = _client(session, settings, sleep=slept.append)
+    fetch_setlist(ARTIST, DATE, settings=settings, http=http)
+    assert slept == [delay]  # never negative (time.sleep would raise), capped at a minute
+
+
 def test_rate_limiter_spaces_requests() -> None:
     now = [100.0]
     slept: list[float] = []

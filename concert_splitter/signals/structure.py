@@ -197,6 +197,11 @@ def extract_features(chunks: Iterable[np.ndarray], workers: int = _THREADS) -> F
         pending: deque[Future[_WindowFeatures]] = deque()
         for w in windows(chunks, core, margin):
             n_samples = w.core_end
+            if not results and not pending:
+                # First window on this thread: librosa's numba functions compile on first
+                # use, and concurrent compiles of one function are not safe.
+                results.append(_window_features(w))
+                continue
             pending.append(pool.submit(_window_features, w))
             if len(pending) >= 2 * max(1, workers):
                 results.append(pending.popleft().result())

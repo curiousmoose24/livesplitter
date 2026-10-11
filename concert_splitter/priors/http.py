@@ -172,6 +172,6 @@ class HttpClient:
     def _retry_delay(self, r: Any, attempt: int) -> float:
         retry_after = (getattr(r, "headers", None) or {}).get("Retry-After")
         try:
-            return min(float(retry_after), 60.0)
+            return min(max(float(retry_after), 0.0), 60.0)
         except (TypeError, ValueError):
             return self.backoff_s * 2**attempt

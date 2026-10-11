@@ -8,7 +8,7 @@ The boundaries from alignment become final cut points:
    with the song that earned it), its start (``to_next``), or both with a banter segment
    between (``separate_if_long``, for gaps of at least ``banter_separate_min_s``).
 3. Snapping moves the cut to the quietest frame (lowest ``rms_db``) within
-   ``±snap_window_s``, never out of the gap; without a gap, to the quietest frame nearby.
+   ``±snap_window_s``, never out of the gap; without a gap, to the nearest local minimum.
 4. A pre-show or post-show stretch without music becomes banter if longer than 60 s
    and otherwise stays with its song; song segments shorter than ``min_song_s`` are merged
    across their weaker boundary. Segments always tile ``[0, duration]`` exactly.
@@ -24,6 +24,7 @@ from typing import Literal
 
 import numpy as np
 from scipy.ndimage import binary_closing, uniform_filter1d
+from scipy.signal import find_peaks
 
 from concert_splitter.config import Settings
 from concert_splitter.models import Boundary, Job, Priors, Segment, SignalSet, SplitPlan
@@ -162,6 +163,25 @@ def snap(rms: np.ndarray | None, lo_s: float, hi_s: float, anchor_s: float, hop:
     return float(centers[int(np.argmin(score))])
 
 
+def nearest_minimum(rms: np.ndarray | None, t: float, window_s: float, hop: float) -> float:
+    """The local ``rms_db`` minimum nearest ``t`` within ``±window_s`` (no gap to aim for).
+
+    Not the lowest point: inside music that is anywhere, and would pull the cut away
+    from where the evidence put it.
+    """
+    if rms is None or not len(rms):
+        return t
+    lo = max(0, int(np.floor((t - window_s) / hop)))
+    hi = min(len(rms), int(np.ceil((t + window_s) / hop)))
+    if hi - lo < 3:
+        return t
+    minima, _ = find_peaks(-rms[lo:hi])
+    if not len(minima):
+        return t
+    centers = (lo + minima + 0.5) * hop
+    return float(centers[np.argmin(np.abs(centers - t))])
+
+
 def place(
     b: Boundary,
     gaps: np.ndarray | None,
@@ -181,7 +201,7 @@ def place(
         return Edge(t, b.confidence, [*b.reasons, *extra], banter_after)
 
     if region is None:
-        return [edge(snap(rms, b.time_s - w, b.time_s + w, b.time_s, hop), "quietest point")]
+        return [edge(nearest_minimum(rms, b.time_s, w, hop), "nearest energy minimum")]
     a, z = region[0] * hop, region[1] * hop
     gap = f"gap {z - a:.0f} s"
     policy = settings.gap_policy

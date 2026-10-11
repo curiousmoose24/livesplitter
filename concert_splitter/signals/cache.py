@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
 from pathlib import Path
@@ -9,6 +10,14 @@ from typing import Any
 
 
 def file_sha256(path: Path) -> str:
+    """Content hash, computed once per file version (both signal stages key on the WAV)."""
+    st = path.stat()
+    return _sha256(path.resolve(), st.st_ino, st.st_size, st.st_mtime_ns)
+
+
+@functools.lru_cache(maxsize=8)
+def _sha256(path: Path, inode: int, size: int, mtime_ns: int) -> str:
+    del inode, size, mtime_ns  # part of the cache key only: a rewritten file is hashed again
     with path.open("rb") as f:
         return hashlib.file_digest(f, "sha256").hexdigest()
 

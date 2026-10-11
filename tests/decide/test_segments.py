@@ -113,7 +113,7 @@ def test_without_a_gap_snap_to_the_nearest_energy_minimum() -> None:
     fx = Fixture(400.0).quiet(201.5, -35).quiet(196.0, -30).quiet(205.0, -60)  # 205: too far
     plan = _plan(fx, [200.0])
     assert _edges(plan) == pytest.approx([201.55])
-    assert "quietest point" in plan.boundaries[0].reasons
+    assert "nearest energy minimum" in plan.boundaries[0].reasons
     assert "moved +1.6 s" in plan.boundaries[0].reasons
 
 
@@ -287,3 +287,12 @@ def test_a_boundary_beyond_the_signals_stays_put() -> None:
     plan = sg.build_plan(JOB, Priors(), SignalSet(signals={"gap_score": gap}),
                          [Boundary(time_s=300.0, confidence=0.9)], 600.0, Settings())  # fmt: skip
     assert _edges(plan) == [300.0]
+
+
+def test_a_segue_cut_moves_only_to_the_nearest_dip() -> None:
+    fx = Fixture(400.0)
+    rng = np.random.default_rng(0)
+    fx.rms = -20.0 + rng.normal(0, 1.0, len(fx.rms))  # music: small dips everywhere
+    fx.quiet(202.5, -60)  # the quietest point in the window is 2.5 s away
+    plan = _plan(fx, [200.0])
+    assert abs(_edges(plan)[0] - 200.0) <= 0.3
