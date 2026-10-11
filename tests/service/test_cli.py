@@ -1,0 +1,122 @@
+"""Task 10: the ``cs`` command."""
+
+import datetime as dt
+import json
+from pathlib import Path
+
+import pytest
+from typer.testing import CliRunner
+
+from concert_splitter import pipeline
+from concert_splitter.config import Settings
+from concert_splitter.export import layout
+from concert_splitter.models import Priors
+from concert_splitter.service.cli import app, plan_from_cue
+from tests.service.conftest import FakePipeline, media
+from tests.synth import have_ffmpeg
+
+pytestmark = pytest.mark.skipif(not have_ffmpeg(), reason="ffmpeg not installed")
+runner = CliRunner()
+
+
+@pytest.fixture
+def env(settings: Settings, monkeypatch: pytest.MonkeyPatch) -> Settings:
+    for name in ("input_dir", "output_dir", "config_dir", "work_dir"):
+        monkeypatch.setenv(f"CS_{name.upper()}", str(getattr(settings, name)))
+    return settings
+
+
+def test_split_prints_the_plan_and_saves_it_without_auto(env: Settings, fake: FakePipeline,
+                                                         monkeypatch) -> None:  # fmt: skip
+    seen = {}
+
+    def analyze(job, settings, priors=None):
+        seen["job"] = job
+        (settings.work_dir / job.id).mkdir(parents=True, exist_ok=True)
+        return fake.analyze.__func__(fake, job, settings, priors)  # type: ignore[attr-defined]
+
+    monkeypatch.setattr(pipeline, "analyze", analyze)
+    monkeypatch.setattr(fake, "_check", lambda *_a: None)
+    src = media(env.input_dir)
+    r = runner.invoke(app, ["split", str(src), "--artist", "Them", "--date", "2024-05-17"])
+    assert r.exit_code == 0, r.output
+    assert "One" in r.output and "Not exported" in r.output
+    job = seen["job"]
+    assert job.overrides.artist == "Them" and job.overrides.date == dt.date(2024, 5, 17)
+    saved = env.work_dir / job.id / "plan.json"
+    assert json.loads(saved.read_text())["segments"][1]["title"] == "Two"
+
+
+def test_split_auto_exports(env: Settings, fake: FakePipeline, monkeypatch,
+                            tmp_path: Path) -> None:  # fmt: skip
+    monkeypatch.setattr(fake, "_check", lambda *_a: None)
+    src = media(env.input_dir)
+    out = tmp_path / "lib"
+    r = runner.invoke(app, ["split", str(src), "--auto", "--out", str(out)])
+    assert r.exit_code == 0, r.output
+    assert str(out / "01 - One.flac") in r.output  # exported into --out
+
+
+def test_split_rejects_a_bad_date(env: Settings) -> None:
+    src = media(env.input_dir)
+    r = runner.invoke(app, ["split", str(src), "--date", "17/05/2024"])
+    assert r.exit_code != 0
+
+
+def _exported_album(env: Settings, tmp_path: Path) -> tuple[Path, Path]:
+    """A real album exported from a real FLAC, like `cs split --auto` leaves it."""
+    import concert_splitter.export as ex
+    from tests.export.test_export import CUTS, assets_for, plan_for, source
+
+    src = source(env.input_dir, "show.flac", "-c:a", "flac")
+    assets = assets_for(src, {"source": str(src), "title": "Show"})
+    plan = plan_for(assets.duration_s, CUTS, ["One", "Two", "Three"])
+    tracks = ex.export(plan, assets, env)
+    return tracks[0].parent, src
+
+
+def test_resplit_from_plan_json_after_editing_it(env: Settings, tmp_path: Path) -> None:
+    album, src = _exported_album(env, tmp_path)
+    plan = json.loads((album / "plan.json").read_text())
+    plan["segments"][1]["title"] = "Renamed"
+    (album / "plan.json").write_text(json.dumps(plan))
+    r = runner.invoke(app, ["resplit", str(album), "--source", str(src)])
+    assert r.exit_code == 0, r.output
+    assert sorted(p.name for p in album.glob("*.flac"))[1] == "02 - Renamed.flac"
+    assert len(list(album.parent.iterdir())) == 1  # replaced in place, no " (2)"
+
+
+def test_resplit_from_the_cue_finds_the_source_in_done(env: Settings, tmp_path: Path) -> None:
+    album, src = _exported_album(env, tmp_path)
+    (album / "plan.json").unlink()
+    done = env.input_dir / ".done"
+    done.mkdir()
+    src.rename(done / src.name)  # the watch folder moved it
+    r = runner.invoke(app, ["resplit", str(album)])
+    assert r.exit_code == 0, r.output
+    assert [p.name for p in sorted(album.glob("*.flac"))] == [
+        "01 - One.flac", "02 - Two.flac", "03 - Three.flac"
+    ]  # fmt: skip
+
+
+def test_resplit_without_a_source_says_so(env: Settings, tmp_path: Path) -> None:
+    album, src = _exported_album(env, tmp_path)
+    src.unlink()
+    r = runner.invoke(app, ["resplit", str(album)])
+    assert r.exit_code != 0 and "--source" in r.output
+
+
+def test_plan_from_our_cue_sheet_round_trips() -> None:
+    from tests.export.test_export import PRIORS, plan_for
+
+    plan = plan_for(30.0, [7.32, 19.08], ["Opener", "Banter", "Closer"],
+                    kinds=["song", "banter", "song"])  # fmt: skip
+    album = layout.Album.from_priors(PRIORS)
+    back = plan_from_cue(layout.cue_sheet(plan, album, "show.flac", "Live"), 30.0)
+    assert [s.title for s in back.segments] == ["Opener", "Banter", "Closer"]
+    assert [s.kind for s in back.segments] == ["song", "banter", "song"]
+    starts = [s.start_s for s in back.segments]
+    assert starts == pytest.approx([0.0, 7.32, 19.08], abs=1 / 75)
+    assert back.segments[-1].end_s == 30.0
+    assert back.priors == Priors(artist="The Band", date=dt.date(2024, 5, 17),
+                                 venue="The Fillmore", city="San Francisco")  # fmt: skip

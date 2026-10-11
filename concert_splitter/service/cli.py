@@ -1,0 +1,226 @@
+"""The ``cs`` command: split inline, re-split an exported album, or run the service."""
+
+from __future__ import annotations
+
+import datetime as dt
+import logging
+import re
+from pathlib import Path
+from typing import Annotated
+
+import typer
+
+from concert_splitter import pipeline
+from concert_splitter.config import Settings
+from concert_splitter.export import PLAN_FILE
+from concert_splitter.ingest.detect import detect_kind, is_url
+from concert_splitter.ingest.tools import IngestError, duration_of, probe
+from concert_splitter.log import setup_logging
+from concert_splitter.models import (
+    AudioAssets,
+    Job,
+    JobOverrides,
+    Priors,
+    Segment,
+    SplitPlan,
+)
+from concert_splitter.service.store import JobStore
+from concert_splitter.service.watch import DONE_DIR, FAILED_DIR
+from concert_splitter.service.worker import confident_enough
+
+app = typer.Typer(help="Split concert recordings into tagged songs.", no_args_is_help=True)
+log = logging.getLogger(__name__)
+
+
+def _settings(out: Path | None = None) -> Settings:
+    settings = Settings()
+    return settings.model_copy(update={"output_dir": out}) if out else settings
+
+
+def _print_plan(plan: SplitPlan) -> None:
+    for s in plan.segments:
+        flag = "" if s.confidence >= 0.5 else "  <- check"
+        typer.echo(
+            f"{s.index + 1:>3}  {_clock(s.start_s)}-{_clock(s.end_s)}  {s.kind:<6}  "
+            f"{s.confidence:4.2f}  {s.title}{flag}"
+        )
+
+
+def _clock(seconds: float) -> str:
+    m, s = divmod(round(seconds), 60)
+    h, m = divmod(m, 60)
+    return f"{h}:{m:02d}:{s:02d}"
+
+
+@app.command()
+def split(
+    source: Annotated[str, typer.Argument(help="URL, audio file or video file")],
+    artist: Annotated[str | None, typer.Option(help="album artist")] = None,
+    date: Annotated[str | None, typer.Option(help="concert date, YYYY-MM-DD")] = None,
+    venue: Annotated[str | None, typer.Option()] = None,
+    city: Annotated[str | None, typer.Option()] = None,
+    auto: Annotated[bool, typer.Option("--auto", help="export without review")] = False,
+    out: Annotated[Path | None, typer.Option(help="library folder (default: output_dir)")] = None,
+) -> None:
+    """Analyze SOURCE inline (no service) and export it if confident, or with --auto."""
+    setup_logging()
+    settings = _settings(out)
+    if not is_url(source):
+        source = str(Path(source).expanduser().resolve())
+    try:
+        kind = detect_kind(source)
+        when = dt.date.fromisoformat(date) if date else None
+    except (IngestError, ValueError) as e:
+        raise typer.BadParameter(str(e)) from e
+    overrides = JobOverrides(artist=artist, date=when, venue=venue, city=city)
+    job = Job(source=source, kind=kind, overrides=overrides)
+    plan, assets = pipeline.analyze(job, settings)
+    _print_plan(plan)
+    if auto or confident_enough(plan, settings.auto_export_min_confidence):
+        for track in pipeline.export(plan, assets, settings):
+            typer.echo(str(track))
+        return
+    saved = settings.work_dir / job.id / PLAN_FILE
+    saved.parent.mkdir(parents=True, exist_ok=True)
+    saved.write_text(plan.model_dump_json(indent=2), encoding="utf-8")
+    typer.echo(
+        f"\nNot exported (review needed). Plan saved to {saved}.\n"
+        "Re-run with --auto to export as is, or use `cs serve` and review it there."
+    )
+
+
+@app.command()
+def resplit(
+    album_dir: Annotated[Path, typer.Argument(help="an exported album folder")],
+    source: Annotated[Path | None, typer.Option(help="the original recording")] = None,
+) -> None:
+    """Re-export an album from its plan.json (or .cue), e.g. after editing titles or cuts."""
+    setup_logging()
+    settings = Settings()
+    album_dir = album_dir.expanduser().resolve()
+    plan_file = album_dir / PLAN_FILE
+    cues = sorted(album_dir.glob("*.cue"))
+    if plan_file.is_file():
+        plan = SplitPlan.model_validate_json(plan_file.read_text(encoding="utf-8"))
+        cue_name = _cue_file_name(cues[0]) if cues else None
+    elif cues:
+        plan, cue_name = None, _cue_file_name(cues[0])
+    else:
+        raise typer.BadParameter(f"no {PLAN_FILE} or .cue file in {album_dir}")
+
+    assets = _find_source(plan.job_id if plan else None, cue_name, source, settings)
+    if plan is None:
+        plan = plan_from_cue(cues[0].read_text(encoding="utf-8"), assets.duration_s)
+    # the album goes back where it was: <library>/<Artist>/<album>
+    target = settings.model_copy(update={"output_dir": album_dir.parent.parent, "overwrite": True})
+    cover = album_dir / "cover.jpg"
+    if cover.is_file():
+        assets = assets.model_copy(
+            update={"source_meta": {**assets.source_meta, "thumbnail": str(cover)}}
+        )
+    for track in pipeline.export(plan, assets, target):
+        typer.echo(str(track))
+
+
+@app.command()
+def serve(
+    host: Annotated[str | None, typer.Option(help="default: api_host")] = None,
+    port: Annotated[int | None, typer.Option(help="default: api_port")] = None,
+) -> None:
+    """Run the worker, the watch folder and the API."""
+    import uvicorn
+
+    from concert_splitter.service.api import create_app
+
+    setup_logging()
+    settings = Settings()
+    uvicorn.run(
+        create_app(settings),
+        host=host or settings.api_host,
+        port=port or settings.api_port,
+        log_config=None,  # keep the JSON logging
+    )
+
+
+# --- resplit helpers ---------------------------------------------------------------------
+
+
+def _cue_file_name(cue: Path) -> str | None:
+    m = re.search(r'^FILE\s+"([^"]+)"', cue.read_text(encoding="utf-8"), re.MULTILINE)
+    return m.group(1) if m else None
+
+
+def _find_source(
+    job_id: str | None, cue_name: str | None, given: Path | None, settings: Settings
+) -> AudioAssets:
+    """The original recording: --source, the job store, or the input folders by name."""
+    meta: dict[str, object] = {}
+    path: Path | None = given.expanduser().resolve() if given else None
+    if path is None and job_id:
+        db = settings.config_dir / "jobs.db"
+        record = JobStore(db).get(job_id) if db.is_file() else None
+        if record and record.assets:
+            meta = dict(record.assets.source_meta)
+            if record.assets.source_audio.is_file():
+                path = record.assets.source_audio
+    if path is None and cue_name:
+        for folder in (settings.input_dir, settings.input_dir / DONE_DIR,
+                       settings.input_dir / FAILED_DIR):  # fmt: skip
+            if (folder / cue_name).is_file():
+                path = folder / cue_name
+                break
+    if path is None or not path.is_file():
+        raise typer.BadParameter("the original recording was not found: pass --source")
+    duration = duration_of(probe(path))
+    if duration is None:
+        raise typer.BadParameter(f"could not read the duration of {path}")
+    meta.setdefault("source", str(path))
+    return AudioAssets(
+        analysis_wav=path, source_audio=path, source_codec="", duration_s=duration,
+        source_meta=meta,
+    )  # fmt: skip
+
+
+_CUE_INDEX = re.compile(r"^\s*INDEX\s+01\s+(\d+):(\d{2}):(\d{2})\s*$")
+_CUE_FIELD = re.compile(r'^\s*(TITLE|PERFORMER|REM DATE)\s+"?(.*?)"?\s*$')
+
+
+def plan_from_cue(text: str, duration_s: float) -> SplitPlan:
+    """A plan from one of our cue sheets (the album's metadata and track starts)."""
+    album: dict[str, str] = {}
+    tracks: list[dict[str, object]] = []
+    for line in text.splitlines():
+        if line.strip().startswith("TRACK"):
+            tracks.append({})
+        elif m := _CUE_INDEX.match(line):
+            mm, ss, ff = (int(x) for x in m.groups())
+            if tracks:
+                tracks[-1]["start"] = mm * 60 + ss + ff / 75
+        elif m := _CUE_FIELD.match(line):
+            (tracks[-1] if tracks else album).setdefault(m.group(1), m.group(2))
+    if not tracks or any("start" not in t for t in tracks):
+        raise typer.BadParameter("the cue sheet has no usable tracks")
+    starts = [float(t["start"]) for t in tracks]  # type: ignore[arg-type]
+    ends = [*starts[1:], duration_s]
+    date, place = None, ""
+    if raw := album.get("REM DATE"):
+        try:
+            date = dt.date.fromisoformat(raw[:10])
+        except ValueError:
+            date = None
+    dash = "\u2013"  # album title: "YYYY-MM-DD <en dash> Venue, City"
+    if dash in album.get("TITLE", ""):
+        place = album["TITLE"].split(dash, 1)[1].strip()
+    venue, _, city = place.partition(",")
+    priors = Priors(artist=album.get("PERFORMER") or None, date=date,
+                    venue=venue.strip() or None, city=city.strip() or None)  # fmt: skip
+    segments = [
+        Segment(index=i, start_s=s, end_s=e, title=str(t.get("TITLE") or f"Track {i + 1:02d}"),
+                kind="banter" if t.get("TITLE") == "Banter" else "song", confidence=1.0)
+        for i, (s, e, t) in enumerate(zip(starts, ends, tracks, strict=True))
+    ]  # fmt: skip
+    return SplitPlan(job_id="resplit", segments=segments, priors=priors)
+
+
+if __name__ == "__main__":
+    app()

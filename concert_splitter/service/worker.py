@@ -1,0 +1,144 @@
+"""The single background worker: one job at a time, so the GPU is never shared.
+
+``queued → ingesting → analyzing → awaiting_review → exporting → done | failed``. A job
+is exported straight away when it asked for it (``auto_export``) or when every boundary
+reaches ``auto_export_min_confidence``; otherwise it waits for review.
+"""
+
+from __future__ import annotations
+
+import logging
+import threading
+import time
+
+from concert_splitter import pipeline
+from concert_splitter.config import Settings
+from concert_splitter.models import JobStatus, SplitPlan
+from concert_splitter.service.joblog import job_context
+from concert_splitter.service.store import JobRecord, JobStore
+from concert_splitter.service.watch import move_processed
+
+log = logging.getLogger(__name__)
+
+IDLE_POLL_S = 5.0  # also re-checks the store when nobody calls wake()
+
+
+def confident_enough(plan: SplitPlan, threshold: float | None) -> bool:
+    """Every boundary at or above the auto-export threshold (unset: never).
+
+    A plan without boundaries (the whole show as one track) always gets a human look.
+    """
+    return (
+        threshold is not None
+        and bool(plan.boundaries)
+        and all(b.confidence >= threshold for b in plan.boundaries)
+    )
+
+
+class Worker:
+    def __init__(self, store: JobStore, settings: Settings) -> None:
+        self.store = store
+        self.settings = settings
+        self._wake = threading.Event()
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+        self.current: str | None = None  # job id being processed
+
+    # --- lifecycle --------------------------------------------------------------------
+
+    def start(self) -> None:
+        self._thread = threading.Thread(target=self._loop, name="worker", daemon=True)
+        self._thread.start()
+
+    def stop(self, timeout: float = 5.0) -> None:
+        """Stop after the current job (a job cut off mid-run is failed at the next start)."""
+        self._stop.set()
+        self._wake.set()
+        if self._thread is not None:
+            self._thread.join(timeout)
+
+    def wake(self) -> None:
+        self._wake.set()
+
+    @property
+    def alive(self) -> bool:
+        return self._thread is not None and self._thread.is_alive()
+
+    def _loop(self) -> None:
+        while not self._stop.is_set():
+            try:
+                worked = self.run_once()
+            except Exception:  # never let the worker thread die
+                log.exception("worker error")
+                worked = False
+            if not worked:
+                self._wake.wait(IDLE_POLL_S)
+                self._wake.clear()
+
+    # --- jobs -------------------------------------------------------------------------
+
+    def run_once(self) -> bool:
+        """Process the next pending job, if any. Returns whether there was one."""
+        record = self.store.claim_next()  # now ingesting or exporting: the API keeps off
+        if record is None:
+            return False
+        self.current = record.id
+        try:
+            with job_context(record.id):
+                self._process(record)
+        finally:
+            self.current = None
+        return True
+
+    def _process(self, record: JobRecord) -> None:
+        t0 = time.perf_counter()
+        try:
+            if record.status is JobStatus.exporting:
+                record = self._export(record)
+            else:
+                record = self._analyze(record)
+        except Exception as e:
+            log.exception("job failed", extra={"job_id": record.id})
+            record = self.store.update(
+                record.id, JobStatus.failed, error=f"{type(e).__name__}: {e}",
+                export_requested=False,
+            )  # fmt: skip
+        log.info(
+            "job processed",
+            extra={"job_id": record.id, "status": record.status.value,
+                   "elapsed_s": round(time.perf_counter() - t0, 2)},
+        )  # fmt: skip
+        if record.status in (JobStatus.done, JobStatus.failed):
+            try:
+                move_processed(record, self.store, self.settings, record.status is JobStatus.done)
+            except OSError:
+                log.exception("could not move the processed file", extra={"job_id": record.id})
+
+    def _analyze(self, record: JobRecord) -> JobRecord:
+        assets = pipeline.ingest(record.job, self.settings)  # claimed as ingesting
+        record = self.store.update(record.id, JobStatus.analyzing, assets=assets)
+        # analyze() re-runs ingest, which reuses the finished one (assets.json)
+        plan, assets = pipeline.analyze(record.job, self.settings, priors=record.priors)
+        auto = record.auto_export or confident_enough(
+            plan, self.settings.auto_export_min_confidence
+        )
+        record = self.store.update(
+            record.id, JobStatus.awaiting_review, plan=plan, assets=assets, priors=None,
+            tracks=[],
+        )  # fmt: skip
+        log.info(
+            "plan ready",
+            extra={"job_id": record.id, "segments": len(plan.segments), "auto_export": auto},
+        )
+        return self._export(record) if auto else record
+
+    def _export(self, record: JobRecord) -> JobRecord:
+        if record.plan is None or record.assets is None:
+            raise RuntimeError("nothing to export: the job has no plan yet")
+        if record.status is not JobStatus.exporting:  # straight after analysis (auto export)
+            record = self.store.update(record.id, JobStatus.exporting)
+        assert record.plan is not None and record.assets is not None
+        tracks = pipeline.export(record.plan, record.assets, self.settings)
+        return self.store.update(
+            record.id, JobStatus.done, tracks=[str(t) for t in tracks], error=None
+        )

@@ -112,6 +112,12 @@ class Settings(BaseSettings):
     align_min_peak_distance_s: float = Field(default=20.0, gt=0.0)
     align_refine_window_s: float = Field(default=15.0, gt=0.0)  # complete timestamps: ± this
 
+    # Service (task 10)
+    api_host: str = "0.0.0.0"
+    api_port: int = Field(default=8765, ge=1, le=65535)
+    watch_interval_s: float = Field(default=10.0, gt=0)  # poll input_dir this often
+    watch_stable_s: float = Field(default=30.0, ge=0)  # unchanged this long = fully written
+
     # Hardware
     device: Device = "auto"
 

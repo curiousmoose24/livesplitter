@@ -22,6 +22,29 @@ The slow model test looks for them in `.models/` (gitignored) or `$CS_TEST_MODEL
 .venv/bin/python -c "from pathlib import Path; from concert_splitter.signals.panns import ensure_weights; ensure_weights(Path('.models'))"
 ```
 
+## Running it
+
+```sh
+cs split <url-or-file> [--artist X --date YYYY-MM-DD --venue Y --city Z] [--auto] [--out DIR]
+cs resplit "<album folder>" [--source FILE]   # re-export after editing plan.json
+cs serve                                      # worker + watch folder + API on :8765
+```
+
+`cs split` runs inline and exports when every boundary reaches
+`CS_AUTO_EXPORT_MIN_CONFIDENCE` (or with `--auto`); otherwise it prints the plan and saves
+it. `cs serve` processes one job at a time (the GPU is never shared). Files dropped into
+`input_dir` become jobs once unchanged for 30 s and move to `input_dir/.done/` or
+`.failed/` when finished. Jobs live in `config_dir/jobs.db` (SQLite, keep it on the SSD),
+with a log per job in `config_dir/logs/`.
+
+API: `POST /jobs {"source", "overrides"?, "auto_export"?}`, `GET /jobs`,
+`GET /jobs/{id}` (with the plan), `POST /jobs/{id}/plan`, `POST /jobs/{id}/export`,
+`DELETE /jobs/{id}`, `GET /jobs/{id}/log`, `GET /health`. Local sources must be inside
+`input_dir`.
+
+**The API has no authentication.** Keep it on the LAN or tailnet, behind the reverse
+proxy (and its SSO if it is ever exposed); never publish port 8765 directly.
+
 ## Output and beets
 
 Albums are written to `output_dir/<Artist>/<YYYY-MM-DD> - <Venue>/<NN> - <Title>.<ext>`,
