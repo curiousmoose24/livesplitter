@@ -83,6 +83,11 @@ class Settings(BaseSettings):
     events_hop_s: float | None = Field(default=None, ge=0.01, le=2.0)
     events_batch_size: int = Field(default=128, ge=1)  # GTX 1080: ~45 s per 2 h show
 
+    # Silence (task 06): ffmpeg silencedetect, i.e. every sample below the threshold
+    # for at least ``silence_min_s``.
+    silence_threshold_db: float = Field(default=-35.0, le=0.0)
+    silence_min_s: float = Field(default=0.5, gt=0.0)
+
     # Hardware
     device: Device = "auto"
 

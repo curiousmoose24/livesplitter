@@ -167,3 +167,12 @@ def decode_pcm_cmd(src: Path, sample_rate: int) -> list[str]:
         "-i", str(src), "-map", "0:a:0", "-vn", "-sn", "-dn",
         "-ac", "1", "-ar", str(sample_rate), "-f", "f32le", "-",
     ]  # fmt: skip
+
+
+def silencedetect_cmd(src: Path, threshold_db: float, min_s: float) -> list[str]:
+    """Run ``silencedetect`` over the first audio stream; results are on stderr."""
+    return [
+        "ffmpeg", "-nostdin", "-hide_banner", "-nostats", "-loglevel", "info",
+        "-i", str(src), "-map", "0:a:0", "-vn", "-sn", "-dn",
+        "-af", f"silencedetect=noise={threshold_db:g}dB:d={min_s:g}", "-f", "null", "-",
+    ]  # fmt: skip

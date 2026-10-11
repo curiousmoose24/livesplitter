@@ -10,10 +10,8 @@ from __future__ import annotations
 import functools
 import logging
 import math
-import subprocess
-import tempfile
 import time
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable
 from pathlib import Path
 
 import numpy as np
@@ -21,9 +19,9 @@ import torch
 from scipy.ndimage import median_filter
 
 from concert_splitter.config import FRAME_HOP_S, Settings
-from concert_splitter.ingest.tools import IngestError, decode_pcm_cmd
 from concert_splitter.models import AudioAssets, SignalSet, frame_count
 from concert_splitter.signals import panns
+from concert_splitter.signals.audio import pcm_chunks
 from concert_splitter.signals.cache import signal_cache_key
 from concert_splitter.signals.device import device_name, resolve_device
 
@@ -36,7 +34,6 @@ GAP_MEDIAN_S = 1.5
 SPEECH_WEIGHT = 0.5
 GPU_HOP_S = FRAME_HOP_S  # one window per grid frame
 CPU_HOP_S = 0.5  # ~5x fewer windows; interpolated onto the grid
-_CHUNK_S = 60.0
 
 
 def sound_event_signals(assets: AudioAssets, settings: Settings) -> SignalSet:
@@ -105,30 +102,6 @@ def sound_event_signals(assets: AudioAssets, settings: Settings) -> SignalSet:
 def _load(models_dir: Path, device: str) -> panns.Cnn14:
     """Kept in memory across jobs (the service runs one job after another)."""
     return panns.load_model(panns.ensure_weights(models_dir), device)
-
-
-def pcm_chunks(path: Path, sample_rate: int, chunk_s: float = _CHUNK_S) -> Iterator[np.ndarray]:
-    """Mono float32 samples of ``path`` at ``sample_rate``, decoded by ffmpeg in chunks."""
-    chunk_bytes = int(chunk_s * sample_rate) * 4
-    with tempfile.TemporaryFile() as err:  # a file, so a chatty stderr can't block the pipe
-        try:
-            proc = subprocess.Popen(
-                decode_pcm_cmd(path, sample_rate), stdout=subprocess.PIPE, stderr=err
-            )
-        except FileNotFoundError as e:
-            raise IngestError("ffmpeg not found on PATH") from e
-        assert proc.stdout is not None
-        try:
-            while data := proc.stdout.read(chunk_bytes):
-                usable = len(data) - len(data) % 4
-                yield np.frombuffer(data[:usable], dtype="<f4")
-        finally:
-            proc.stdout.close()
-            code = proc.wait()
-        if code != 0:
-            err.seek(0)
-            msg = err.read().decode("utf-8", "replace").strip()[-2000:]
-            raise IngestError(f"ffmpeg decode of {path} exited with {code}: {msg}")
 
 
 def log_mel(chunks: Iterable[np.ndarray], device: str) -> torch.Tensor:

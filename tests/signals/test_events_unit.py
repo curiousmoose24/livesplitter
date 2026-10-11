@@ -13,7 +13,6 @@ import torch
 from torch import nn
 
 from concert_splitter.config import Settings
-from concert_splitter.ingest.tools import IngestError
 from concert_splitter.models import AudioAssets, frame_count
 from concert_splitter.signals import device as dev
 from concert_splitter.signals import events, panns
@@ -229,11 +228,6 @@ def test_cpu_uses_coarser_hop_by_default(
     assert seen["hop_s"] == events.CPU_HOP_S
 
 
-def test_pcm_chunks_reports_ffmpeg_failure(tmp_path: Path) -> None:
-    with pytest.raises(IngestError, match="ffmpeg decode"):
-        list(events.pcm_chunks(tmp_path / "missing.wav", 16000))
-
-
 # --- weights -------------------------------------------------------------------------
 
 
@@ -336,12 +330,3 @@ def test_out_of_memory_at_batch_one_is_raised(monkeypatch: pytest.MonkeyPatch) -
             OomAboveModel(limit=0), _indexed_mel(201), n_windows=5, window_s=1.0,
             hop_s=0.1, batch_size=4, device="cpu",
         )  # fmt: skip
-
-
-def test_missing_ffmpeg_is_an_ingest_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    def no_ffmpeg(*_a: Any, **_kw: Any) -> None:
-        raise FileNotFoundError("ffmpeg")
-
-    monkeypatch.setattr(events.subprocess, "Popen", no_ffmpeg)
-    with pytest.raises(IngestError, match="not found"):
-        list(events.pcm_chunks(tmp_path / "a.wav", 16000))
