@@ -1,0 +1,167 @@
+"""Cutting the original audio stream into tracks with ffmpeg.
+
+Two ways, both in a single ffmpeg pass over the source:
+
+- **copy**: lossy sources (MP3, AAC, Opus, Vorbis) are stream-copied by the segment
+  muxer. Every packet lands in exactly one track, so nothing is lost or doubled, and
+  cuts fall on codec frames (within ~26 ms of the plan). No re-encode.
+- **exact**: lossless sources (and lossy ones with ``exact_lossy_cuts``) are decoded,
+  split at exact sample positions with ``atrim``, and encoded per track: FLAC for
+  lossless, or the source codec at the source bitrate. Codecs without a taggable
+  audio container (AC-3, DTS, ...) also go to FLAC: lossless from their decode.
+
+Positions are in samples counted from the first decoded sample (``asetpts=N/SR/TB``),
+the same timeline as the analysis WAV, so a source that starts at a non-zero timestamp
+or has timestamp gaps still cuts where the plan says.
+"""
+
+from __future__ import annotations
+
+import itertools
+import logging
+from dataclasses import dataclass, replace
+from pathlib import Path
+from typing import Any, Literal
+
+from concert_splitter.ingest.tools import (
+    IngestError,
+    duration_of,
+    pick_audio_stream,
+    probe,
+    run_cmd,
+)
+
+log = logging.getLogger(__name__)
+
+# codec → (extension, segment muxer format, encoder for exact cuts)
+LOSSY_FORMATS: dict[str, tuple[str, str, str]] = {
+    "mp3": (".mp3", "mp3", "libmp3lame"),
+    "aac": (".m4a", "ipod", "aac"),
+    "opus": (".opus", "opus", "libopus"),
+    "vorbis": (".ogg", "ogg", "libvorbis"),
+}
+DEFAULT_BITRATE = {"mp3": 192_000, "aac": 192_000, "opus": 128_000, "vorbis": 192_000}
+MIN_COPY_TRACK_S = 0.1  # a few codec frames: anything shorter is cut exactly instead
+# A copy cuts by timestamps; if they disagree with the decoded length by more than this,
+# the stream has gaps and only sample positions are trustworthy.
+TIMELINE_TOLERANCE_S = 0.5
+
+Mode = Literal["copy", "exact"]
+
+
+@dataclass(frozen=True)
+class CutPlan:
+    """How the source gets cut: the mode, output extension and encoder settings."""
+
+    mode: Mode
+    ext: str
+    stream_index: int
+    sample_rate: int
+    codec: str  # source codec
+    encoder: str  # output encoder ("copy" for stream copy)
+    bitrate: int | None = None
+    segment_format: str | None = None
+
+
+def plan_cut(source: Path, analysis_duration_s: float, exact_lossy: bool) -> CutPlan:
+    """Choose copy or exact cutting for ``source``."""
+    info = probe(source)
+    stream = pick_audio_stream(info)
+    codec = stream.get("codec_name", "unknown")
+    rate = int(stream.get("sample_rate") or 0)
+    if rate <= 0:
+        raise IngestError(f"no sample rate for the audio stream of {source}")
+    index = int(stream["index"])
+    if codec not in LOSSY_FORMATS:  # lossless, or lossy without a taggable container
+        return CutPlan("exact", ".flac", index, rate, codec, "flac")
+    ext, fmt, encoder = LOSSY_FORMATS[codec]
+    bitrate = _bitrate(stream, info) or DEFAULT_BITRATE[codec]
+    container_s = duration_of(info)
+    gaps = container_s is not None and abs(container_s - analysis_duration_s) > TIMELINE_TOLERANCE_S
+    if gaps and not exact_lossy:
+        log.warning(
+            "source timestamps disagree with its decoded length: cutting by samples",
+            extra={"container_s": container_s, "decoded_s": analysis_duration_s},
+        )
+    if exact_lossy or gaps:
+        return CutPlan("exact", ext, index, rate, codec, encoder, bitrate)
+    return CutPlan("copy", ext, index, rate, codec, "copy", bitrate, fmt)
+
+
+def _bitrate(stream: dict[str, Any], info: dict[str, Any]) -> int | None:
+    for value in (stream.get("bit_rate"), info["format"].get("bit_rate")):
+        try:
+            if value is not None and int(value) > 0:
+                return int(value)
+        except ValueError:
+            continue
+    return None
+
+
+def copy_cmd(source: Path, cut: CutPlan, cuts_s: list[float], pattern: Path) -> list[str]:
+    """One pass of the segment muxer: tracks ``pattern % i``, split before each cut."""
+    cmd = [
+        "ffmpeg", "-nostdin", "-hide_banner", "-nostats", "-y", "-i", str(source),
+        "-map", f"0:{cut.stream_index}", "-vn", "-sn", "-dn", "-c", "copy",
+        "-map_metadata", "-1", "-map_chapters", "-1",
+        "-f", "segment", "-segment_format", str(cut.segment_format), "-reset_timestamps", "1",
+    ]  # fmt: skip
+    if cuts_s:
+        cmd += ["-segment_times", ",".join(f"{t:.6f}" for t in cuts_s)]
+    return [*cmd, str(pattern)]
+
+
+def exact_cmd(source: Path, cut: CutPlan, cuts_s: list[float], outputs: list[Path]) -> list[str]:
+    """Decode once, ``atrim`` at sample positions, encode every track (one output each)."""
+    n = len(outputs)
+    if n != len(cuts_s) + 1:
+        raise ValueError(f"{n} outputs for {len(cuts_s)} cuts")
+    edges = [0, *(round(t * cut.sample_rate) for t in cuts_s), None]
+
+    def trim(i: int) -> str:
+        end = f":end_sample={edges[i + 1]}" if edges[i + 1] is not None else ""
+        return f"atrim=start_sample={edges[i]}{end},asetpts=PTS-STARTPTS[o{i}]"
+
+    head = f"[0:{cut.stream_index}]asetpts=N/SR/TB"  # timeline = decoded sample count
+    if n == 1:
+        graph = f"{head},{trim(0)}"
+    else:
+        labels = "".join(f"[a{i}]" for i in range(n))
+        graph = ";".join([f"{head},asplit={n}{labels}", *(f"[a{i}]{trim(i)}" for i in range(n))])
+    cmd = ["ffmpeg", "-nostdin", "-hide_banner", "-nostats", "-y", "-i", str(source),
+           "-filter_complex", graph]  # fmt: skip
+    for i, out in enumerate(outputs):
+        cmd += ["-map", f"[o{i}]", "-map_metadata", "-1", "-c:a", cut.encoder]
+        if cut.encoder != "flac" and cut.bitrate:
+            cmd += ["-b:a", str(cut.bitrate)]
+        cmd.append(str(out))
+    return cmd
+
+
+def cut_tracks(
+    source: Path, cut: CutPlan, cuts_s: list[float], outputs: list[Path], duration_s: float
+) -> CutPlan:
+    """Write ``outputs`` (one per segment, in order) from ``source``; returns how it cut."""
+    if cut.mode == "exact":
+        run_cmd(exact_cmd(source, cut, cuts_s, outputs))
+        return cut
+    lengths = [b - a for a, b in itertools.pairwise([0.0, *cuts_s, duration_s])]
+    if min(lengths) >= MIN_COPY_TRACK_S:
+        folder = outputs[0].parent
+        pattern = folder / f"part%04d{cut.ext}"
+        run_cmd(copy_cmd(source, cut, cuts_s, pattern))
+        parts = sorted(folder.glob(f"part[0-9][0-9][0-9][0-9]{cut.ext}"))
+        if len(parts) == len(outputs):
+            for part, out in zip(parts, outputs, strict=True):
+                part.rename(out)
+            return cut
+        for part in parts:
+            part.unlink()
+    # A track of a frame or less (a hand-edited plan): a copy can't make it.
+    log.warning(
+        "stream copy can't place every cut, re-encoding for exact cuts",
+        extra={"shortest_s": round(min(lengths), 3)},
+    )
+    exact = replace(cut, mode="exact", encoder=LOSSY_FORMATS[cut.codec][2], segment_format=None)
+    run_cmd(exact_cmd(source, exact, cuts_s, outputs))
+    return exact

@@ -10,6 +10,7 @@ readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
     "librosa>=0.10",
+    "mutagen>=1.47",
     "numpy>=1.26",
     "pydantic>=2.6",
     "pydantic-settings>=2.2",

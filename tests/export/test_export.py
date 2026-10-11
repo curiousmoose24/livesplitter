@@ -1,0 +1,400 @@
+"""Task 09: cutting, tagging, layout, cue sheet and the atomic move into the library."""
+
+import datetime as dt
+import json
+import subprocess
+from pathlib import Path
+
+import numpy as np
+import pytest
+from mutagen import File as MutagenFile
+from mutagen.flac import FLAC
+from mutagen.id3 import ID3
+from mutagen.mp4 import MP4
+
+import concert_splitter.export as ex
+from concert_splitter.config import Settings
+from concert_splitter.export import cut as cutmod
+from concert_splitter.export import layout
+from concert_splitter.models import (
+    AudioAssets,
+    Priors,
+    Segment,
+    SetlistEntry,
+    SplitPlan,
+)
+from tests.synth import have_ffmpeg
+
+pytestmark = [
+    pytest.mark.slow,
+    pytest.mark.skipif(not have_ffmpeg(), reason="ffmpeg not installed"),
+]
+
+DATE = "2024-05-17"
+PRIORS = Priors(
+    artist="The Band",
+    date=dt.date(2024, 5, 17),
+    venue="The Fillmore",
+    city="San Francisco",
+    entries=[
+        SetlistEntry(position=1, title="Opener", mbid="11111111-1111-1111-1111-111111111111"),
+        SetlistEntry(position=2, title="Second Song"),
+        SetlistEntry(
+            position=3, title='Closer: "Finale"', mbid="33333333-3333-3333-3333-333333333333"
+        ),
+    ],
+    source="setlistfm",
+)
+
+
+def ffmpeg(*args: str) -> None:
+    subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", *args], check=True)
+
+
+def decode(path: Path, fmt: str = "s32le") -> bytes:
+    return subprocess.run(
+        ["ffmpeg", "-nostdin", "-v", "error", "-i", str(path), "-map", "0:a:0", "-f", fmt, "-"],
+        capture_output=True, check=True,
+    ).stdout  # fmt: skip
+
+
+def probe_json(path: Path, *entries: str) -> dict:
+    out = subprocess.run(
+        ["ffprobe", "-v", "error", "-count_packets", "-select_streams", "a:0",
+         "-show_entries", ",".join(entries), "-of", "json", str(path)],
+        capture_output=True, check=True, text=True,
+    ).stdout  # fmt: skip
+    return json.loads(out)
+
+
+def source(tmp: Path, name: str, *encode: str, seconds: float = 30.0, rate: int = 44100) -> Path:
+    """A stereo test signal: a different tone every 5 s, so misaligned cuts would show."""
+    # commas inside a filter option are escaped; one expression per stereo channel
+    tones = "+".join(f"sin(2*PI*{220 * (i + 1)}*t)*between(t\\,{5 * i}\\,{5 * i + 5})"
+                     for i in range(int(seconds // 5) + 1))  # fmt: skip
+    expr = f"0.4*({tones})"
+    out = tmp / name
+    ffmpeg("-f", "lavfi", "-i", f"aevalsrc={expr}|{expr}:s={rate}:d={seconds}",
+           *encode, str(out))  # fmt: skip
+    return out
+
+
+def assets_for(src: Path, meta: dict | None = None) -> AudioAssets:
+    decoded = len(decode(src, "f32le")) / 4 / 2  # stereo float32
+    rate = int(probe_json(src, "stream=sample_rate")["streams"][0]["sample_rate"])
+    return AudioAssets(
+        analysis_wav=src, source_audio=src, source_codec="x",
+        duration_s=decoded / rate, source_meta=meta or {"source": str(src), "title": "Show"},
+    )  # fmt: skip
+
+
+def plan_for(duration: float, cuts: list[float], titles: list[str], priors: Priors = PRIORS,
+             kinds: list[str] | None = None) -> SplitPlan:  # fmt: skip
+    bounds = [0.0, *cuts, duration]
+    kinds = kinds or ["song"] * len(titles)
+    segs = [
+        Segment(index=i, start_s=bounds[i], end_s=bounds[i + 1], title=t, confidence=0.9,
+                kind=kinds[i])  # type: ignore[arg-type]
+        for i, t in enumerate(titles)
+    ]  # fmt: skip
+    return SplitPlan(job_id="job1", segments=segs, priors=priors)
+
+
+def settings(tmp: Path, **kw: object) -> Settings:
+    return Settings(output_dir=tmp / "library", **kw)  # type: ignore[arg-type]
+
+
+TITLES = ["Opener", "Second Song", 'Closer: "Finale"']
+CUTS = [7.3, 19.1]
+
+
+# --- acceptance: FLAC is sample-identical ------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("name", "encode", "rate"),
+    [
+        ("show.flac", ["-c:a", "flac"], 44100),
+        ("show24.flac", ["-c:a", "flac", "-sample_fmt", "s32", "-bits_per_raw_sample", "24"],
+         48000),
+        ("show.wav.flac", ["-c:a", "flac", "-sample_fmt", "s16"], 96000),
+    ],
+)  # fmt: skip
+def test_flac_tracks_concatenate_to_the_source_exactly(
+    tmp_path: Path, name: str, encode: list[str], rate: int
+) -> None:
+    src = source(tmp_path, name, *encode, rate=rate)
+    a = assets_for(src)
+    tracks = ex.export(plan_for(a.duration_s, CUTS, TITLES), a, settings(tmp_path))
+    assert [t.suffix for t in tracks] == [".flac"] * 3
+    assert b"".join(decode(t) for t in tracks) == decode(src)
+    src_bits = probe_json(src, "stream=bits_per_raw_sample")["streams"][0]
+    for t in tracks:
+        assert probe_json(t, "stream=bits_per_raw_sample")["streams"][0] == src_bits
+    # each track starts at its exact sample
+    lengths = [len(decode(t)) // 8 for t in tracks]  # s32 stereo
+    assert np.cumsum(lengths)[:-1].tolist() == [round(c * rate) for c in CUTS]
+
+
+# --- lossy sources: stream copy ------------------------------------------------------------
+
+
+LOSSY = [
+    ("show.mp3", ["-c:a", "libmp3lame", "-b:a", "192k"], ".mp3", 0.03),
+    ("show.m4a", ["-c:a", "aac", "-b:a", "160k"], ".m4a", 0.03),
+    ("show.opus", ["-c:a", "libopus", "-b:a", "96k"], ".opus", 0.03),
+    ("show.webm", ["-c:a", "libopus", "-b:a", "96k"], ".opus", 0.03),  # YouTube's format
+    ("show.ogg", ["-c:a", "libvorbis"], ".ogg", 0.03),
+]
+
+
+@pytest.mark.parametrize(("name", "encode", "ext", "tol"), LOSSY)
+def test_lossy_sources_are_copied_without_losing_a_packet(
+    tmp_path: Path, name: str, encode: list[str], ext: str, tol: float
+) -> None:
+    src = source(tmp_path, name, *encode, rate=48000)
+    a = assets_for(src)
+    tracks = ex.export(plan_for(a.duration_s, CUTS, TITLES), a, settings(tmp_path))
+    assert [t.suffix for t in tracks] == [ext] * 3
+    packets = [int(probe_json(t, "stream=nb_read_packets")["streams"][0]["nb_read_packets"])
+               for t in tracks]  # fmt: skip
+    total = int(probe_json(src, "stream=nb_read_packets")["streams"][0]["nb_read_packets"])
+    assert sum(packets) == total  # nothing lost, nothing doubled
+    durations = [len(decode(t, "f32le")) / 8 / 48000 for t in tracks]
+    for cut, end in zip(CUTS, np.cumsum(durations)[:-1], strict=True):
+        assert abs(end - cut) <= tol + 0.0075  # a codec frame, plus Opus pre-skip
+
+
+def test_exact_lossy_cuts_reencode_at_the_source_bitrate(tmp_path: Path) -> None:
+    src = source(tmp_path, "show.mp3", "-c:a", "libmp3lame", "-b:a", "128k")
+    a = assets_for(src)
+    tracks = ex.export(plan_for(a.duration_s, CUTS, TITLES), a,
+                       settings(tmp_path, exact_lossy_cuts=True))  # fmt: skip
+    rates = {int(probe_json(t, "stream=bit_rate")["streams"][0]["bit_rate"]) for t in tracks}
+    assert rates == {128000}
+    # decoded length: a gapless decoder trims the encoder delay/padding (LAME header)
+    durations = [len(decode(t, "f32le")) / 8 / 44100 for t in tracks]
+    assert durations[0] == pytest.approx(7.3, abs=0.001)
+    assert sum(durations) == pytest.approx(a.duration_s, abs=0.001)
+
+
+def test_cuts_too_close_for_a_copy_fall_back_to_exact_cuts(tmp_path: Path) -> None:
+    src = source(tmp_path, "show.mp3", "-c:a", "libmp3lame", "-b:a", "128k")
+    a = assets_for(src)
+    plan = plan_for(a.duration_s, [7.3, 7.31], TITLES)  # a 10 ms track: inside one MP3 frame
+    tracks = ex.export(plan, a, settings(tmp_path))
+    durations = [len(decode(t, "f32le")) / 8 / 44100 for t in tracks]
+    assert durations[:2] == [pytest.approx(7.3, abs=0.001), pytest.approx(0.01, abs=0.001)]
+
+
+def test_ac3_from_a_video_becomes_flac(tmp_path: Path) -> None:
+    src = source(tmp_path, "source.mka", "-c:a", "ac3", "-b:a", "192k", rate=48000)
+    a = assets_for(src)
+    tracks = ex.export(plan_for(a.duration_s, CUTS, TITLES), a, settings(tmp_path))
+    assert [t.suffix for t in tracks] == [".flac"] * 3
+
+    # AC-3 decodes to float; FLAC keeps 24 bits of it (-144 dB), so compare at 24 bits
+    def top24(raw: bytes) -> np.ndarray:
+        return np.frombuffer(raw, dtype="<i4") >> 8
+
+    np.testing.assert_array_equal(top24(b"".join(decode(t) for t in tracks)), top24(decode(src)))
+
+
+def test_a_source_starting_at_a_nonzero_timestamp_cuts_on_the_decoded_timeline(
+    tmp_path: Path,
+) -> None:
+    plain = source(tmp_path, "plain.flac", "-c:a", "flac")
+    src = tmp_path / "offset.mka"
+    ffmpeg("-i", str(plain), "-c", "copy", "-output_ts_offset", "2.5", str(src))
+    start = float(probe_json(src, "stream=start_time")["streams"][0]["start_time"])
+    assert start == pytest.approx(2.5)
+    a = assets_for(src)
+    tracks = ex.export(plan_for(a.duration_s, CUTS, TITLES), a, settings(tmp_path))
+    assert b"".join(decode(t) for t in tracks) == decode(plain)
+    assert len(decode(tracks[0])) // 8 == round(7.3 * 44100)  # not shifted by 2.5 s
+
+
+def test_timestamp_gaps_switch_copy_to_sample_cuts(monkeypatch: pytest.MonkeyPatch,
+                                                   tmp_path: Path) -> None:  # fmt: skip
+    src = source(tmp_path, "show.mp3", "-c:a", "libmp3lame")
+    a = assets_for(src)
+    assert cutmod.plan_cut(src, a.duration_s, exact_lossy=False).mode == "copy"
+    # the container says 40 s, the decode 30 s: timestamps jump somewhere
+    assert cutmod.plan_cut(src, a.duration_s - 10, exact_lossy=False).mode == "exact"
+
+
+# --- tags, cover, cue, plan.json ---------------------------------------------------------------
+
+
+def _tags_of(path: Path) -> dict[str, str]:
+    if path.suffix == ".mp3":
+        id3 = ID3(path)
+        ufid = id3.get("UFID:http://musicbrainz.org")
+        return {
+            "artist": str(id3["TPE1"]), "albumartist": str(id3["TPE2"]),
+            "album": str(id3["TALB"]), "title": str(id3["TIT2"]), "track": str(id3["TRCK"]),
+            "date": str(id3["TDRC"]), "genre": str(id3["TCON"]),
+            "releasetype": str(id3["TXXX:MusicBrainz Album Type"]),
+            "mbid": ufid.data.decode() if ufid else "",
+            "cover": str(len(id3.getall("APIC"))),
+        }  # fmt: skip
+    if path.suffix == ".m4a":
+        t = MP4(path).tags
+        mbid = t.get("----:com.apple.iTunes:MusicBrainz Track Id")
+        return {
+            "artist": t["\xa9ART"][0], "albumartist": t["aART"][0], "album": t["\xa9alb"][0],
+            "title": t["\xa9nam"][0], "track": "{}/{}".format(*t["trkn"][0]),
+            "date": t["\xa9day"][0], "genre": t["\xa9gen"][0],
+            "releasetype": bytes(t["----:com.apple.iTunes:MusicBrainz Album Type"][0]).decode(),
+            "mbid": bytes(mbid[0]).decode() if mbid else "", "cover": str(len(t.get("covr", []))),
+        }  # fmt: skip
+    f = MutagenFile(path)
+    t = f.tags
+    pictures = len(f.pictures) if isinstance(f, FLAC) else len(t.get("metadata_block_picture", []))
+    return {
+        "artist": t["artist"][0], "albumartist": t["albumartist"][0], "album": t["album"][0],
+        "title": t["title"][0], "track": f"{t['tracknumber'][0]}/{t['tracktotal'][0]}",
+        "date": t["date"][0], "genre": t["genre"][0], "releasetype": t["releasetype"][0],
+        "mbid": t.get("musicbrainz_trackid", [""])[0], "cover": str(pictures),
+    }  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("name", "encode"),
+    [("show.flac", ["-c:a", "flac"]), *((n, e) for n, e, _, _ in LOSSY)],
+)
+def test_tags_and_cover_read_back(tmp_path: Path, name: str, encode: list[str]) -> None:
+    src = source(tmp_path, name, *encode, rate=48000)
+    thumb = tmp_path / "thumbnail.jpg"
+    ffmpeg("-f", "lavfi", "-i", "color=c=red:s=64x64:d=1", "-frames:v", "1", str(thumb))
+    a = assets_for(src, {"title": "Show", "thumbnail": str(thumb),
+                         "webpage_url": "https://youtu.be/xyz"})  # fmt: skip
+    tracks = ex.export(plan_for(a.duration_s, CUTS, TITLES), a, settings(tmp_path))
+    album = "2024-05-17 – The Fillmore, San Francisco"  # noqa: RUF001
+    got = [_tags_of(t) for t in tracks]
+    for i, g in enumerate(got):
+        assert g["artist"] == g["albumartist"] == "The Band"
+        assert g["album"] == album
+        assert g["title"] == TITLES[i]
+        assert g["track"] == f"{i + 1}/3"
+        assert g["date"] == DATE
+        assert g["genre"] == "Live"
+        assert g["releasetype"] == "live"
+        assert g["cover"] == "1"
+    assert [g["mbid"] for g in got] == [PRIORS.entries[0].mbid, "", PRIORS.entries[2].mbid]
+    assert (tracks[0].parent / "cover.jpg").read_bytes() == thumb.read_bytes()
+
+
+def test_album_folder_names_and_cue_sheet(tmp_path: Path) -> None:
+    src = source(tmp_path, "show.flac", "-c:a", "flac")
+    a = assets_for(src)
+    plan = plan_for(a.duration_s, CUTS, TITLES)
+    tracks = ex.export(plan, a, settings(tmp_path))
+    folder = tmp_path / "library" / "The Band" / "2024-05-17 - The Fillmore"
+    assert [t.name for t in tracks] == [
+        "01 - Opener.flac", "02 - Second Song.flac", "03 - Closer_ _Finale_.flac"
+    ]  # fmt: skip
+    assert all(t.parent == folder for t in tracks)
+    assert {p.name for p in folder.iterdir()} == {
+        *(t.name for t in tracks),
+        "plan.json",
+        "2024-05-17 - The Fillmore.cue",
+    }  # no cover without a thumbnail
+    cue = (folder / "2024-05-17 - The Fillmore.cue").read_text()
+    assert 'FILE "show.flac" WAVE' in cue
+    assert "TRACK 03 AUDIO" in cue and "TITLE \"Closer: 'Finale'\"" in cue
+    indexes = [line.split()[-1] for line in cue.splitlines() if "INDEX 01" in line]
+    assert indexes == ["00:00:00", layout.cue_time(7.3), layout.cue_time(19.1)]
+    assert layout.cue_time(7.3) == "00:07:23"  # 547.5 frames, rounded up (not by float noise)
+    assert SplitPlan.model_validate_json((folder / "plan.json").read_text()) == plan
+    assert not [p for p in folder.parent.iterdir() if p.name.startswith(".")]  # no temp left
+
+
+def test_existing_album_gets_a_suffix_or_is_replaced(tmp_path: Path) -> None:
+    src = source(tmp_path, "show.flac", "-c:a", "flac")
+    a = assets_for(src)
+    plan = plan_for(a.duration_s, CUTS, TITLES)
+    first = ex.export(plan, a, settings(tmp_path))[0].parent
+    second = ex.export(plan, a, settings(tmp_path))[0].parent
+    assert second.name == f"{first.name} (2)"
+    renamed = plan.model_copy(update={"segments": [
+        s.model_copy(update={"title": f"New {s.title}"}) for s in plan.segments
+    ]})  # fmt: skip
+    third = ex.export(renamed, a, settings(tmp_path, overwrite=True))[0].parent
+    assert third == first
+    assert sorted(p.name for p in first.glob("*.flac"))[0] == "01 - New Opener.flac"
+    assert not [p for p in first.parent.iterdir() if p.name.startswith(".")]
+
+
+def test_a_failed_export_leaves_nothing_behind(monkeypatch: pytest.MonkeyPatch,
+                                               tmp_path: Path) -> None:  # fmt: skip
+    src = source(tmp_path, "show.flac", "-c:a", "flac")
+    a = assets_for(src)
+
+    def broken_tags(*_a: object, **_k: object) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(ex, "write_tags", broken_tags)
+    with pytest.raises(OSError, match="disk full"):
+        ex.export(plan_for(a.duration_s, CUTS, TITLES), a, settings(tmp_path))
+    artist_dir = tmp_path / "library" / "The Band"
+    assert list(artist_dir.iterdir()) == []
+
+
+def test_unknown_metadata_and_unlabeled_tracks(tmp_path: Path) -> None:
+    src = source(tmp_path, "show.flac", "-c:a", "flac")
+    a = assets_for(src, {"source": "/input/show.flac", "title": "Some Show"})
+    plan = plan_for(a.duration_s, CUTS, ["Track 01", "Banter", "Track 02"], priors=Priors(),
+                    kinds=["song", "banter", "song"])  # fmt: skip
+    tracks = ex.export(plan, a, settings(tmp_path))
+    assert tracks[0].parent == tmp_path / "library" / "Unknown Artist" / "Some Show"
+    tags = FLAC(tracks[1]).tags
+    assert tags["title"] == ["Banter"] and tags["album"] == ["Some Show"]
+    assert "date" not in tags and tags["comment"] == ["show.flac"]
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        (lambda s: [s[0], s[2]], "not 0..n-1"),
+        (lambda s: [s[0].model_copy(update={"start_s": 1.0}), *s[1:]], "starts at 1.0"),
+        (lambda s: [s[0].model_copy(update={"end_s": 7.0}), *s[1:]], "not contiguous"),
+        (lambda s: [*s[:2], s[2].model_copy(update={"end_s": 99.0})], "ends at 99.0"),
+        (lambda s: [], "no segments"),
+    ],
+)
+def test_broken_plans_are_refused_before_anything_is_written(
+    tmp_path: Path, change, message: str
+) -> None:
+    src = source(tmp_path, "show.flac", "-c:a", "flac")
+    a = assets_for(src)
+    plan = plan_for(a.duration_s, CUTS, TITLES)
+    broken = plan.model_copy(update={"segments": change(plan.segments)})
+    with pytest.raises(ex.ExportError, match=message):
+        ex.export(broken, a, settings(tmp_path))
+    assert not (tmp_path / "library").exists()
+
+
+# --- layout helpers -----------------------------------------------------------------------
+
+
+def test_safe_names() -> None:
+    assert layout.safe_name('AC/DC: "Live" <1979>?') == "AC_DC_ _Live_ _1979__"
+    assert layout.safe_name("  ...  ") == "Untitled"
+    assert layout.safe_name("..hidden.") == "hidden"
+    long = layout.safe_name("é" * 300)
+    assert len(long.encode()) <= layout.MAX_NAME_BYTES and long == "é" * len(long)
+
+
+def test_track_numbers_pad_to_the_total() -> None:
+    seg = Segment(index=4, start_s=0, end_s=1, title="X", confidence=1)
+    assert layout.track_name(seg, 9, ".flac") == "05 - X.flac"
+    assert layout.track_name(seg, 120, ".flac") == "005 - X.flac"
+
+
+def test_mbids_follow_the_setlist_and_survive_title_edits() -> None:
+    plan = plan_for(30.0, CUTS, ["Opener", "Renamed in review", 'Closer: "Finale"'])
+    assert layout.mbid_for(plan) == {0: PRIORS.entries[0].mbid, 2: PRIORS.entries[2].mbid}
+    moved = plan_for(30.0, CUTS, ['Closer: "Finale"', "Banter", "Opener"],
+                     kinds=["song", "banter", "song"])  # fmt: skip
+    assert layout.mbid_for(moved) == {0: PRIORS.entries[2].mbid, 2: PRIORS.entries[0].mbid}

@@ -39,3 +39,25 @@ This output may go into a beets-managed library. beets tends to re-match live tr
 - Exported FLAC tracks, concatenated, are sample-identical to the source. Test this by decoding and comparing.
 - The tags read back correctly with mutagen.
 - The cue sheet indexes match the segment starts.
+
+## Implementation notes
+- **Cutting:** every mode is a single ffmpeg pass.
+  - Lossless sources go through `asetpts=N/SR/TB` → `asplit` → `atrim` at sample positions → FLAC per track. The tracks concatenate bit-identically to the source and keep its bit depth.
+  - Lossy sources (MP3, AAC→`.m4a`, Opus incl. WebM→`.opus`, Vorbis→`.ogg`) are stream-copied by the segment muxer. Every packet lands in exactly one track.
+  - Codecs without a taggable audio container (AC-3, DTS, ... from videos) go to FLAC: 24 bits of their decode.
+  - `exact_lossy_cuts` re-encodes the lossy codecs at the source bitrate, and the result is gapless.
+  - Measured stream-copy behavior per cut: no packet is lost, but playback drops Opus ~2 ms, MP3 ~11 ms and Vorbis ~21 ms, and AAC adds ~21 ms of decoder warm-up. That's inherent to restarting a decoder mid-stream, and within the accepted ~26 ms.
+  - A plan with a track shorter than 0.1 s (a few codec frames) can't be stream-copied, so it is cut exactly instead. The same happens if the segment muxer writes the wrong number of files.
+- **Timeline:** cuts are in decoded samples from the first sample, like the analysis WAV, so a non-zero stream start time doesn't shift them. If the container's duration and the decoded length differ by more than 0.5 s (timestamp gaps), copy mode would cut by the wrong timeline, so export falls back to sample-exact cutting.
+- **Naming:**
+  - Album folder: `YYYY-MM-DD - Venue`, then just the date, then the source title, then `Unknown Date`.
+  - Album tag: `YYYY-MM-DD – Venue, City`.
+  - `NN` is zero-padded to the track count, with at least two digits.
+  - Names are sanitized for SMB/Windows and capped at 200 bytes.
+- **Banter:** banter segments are exported as tracks too, so the album stays gapless.
+- **MusicBrainz IDs:** songs map to setlist entries in order. A title edited in review falls back to the one entry with that exact title, and otherwise gets no ID.
+- **Tags:** Picard mappings, plus `RELEASETYPE`/`MusicBrainz Album Type` = `live`.
+- **Settings:** `CS_EXACT_LOSSY_CUTS`, `CS_OVERWRITE`, `CS_EXPORT_GENRE`.
+- **Cue sheet:** `FILE` names the original recording. `INDEX` is `mm:ss:ff` at 75 frames/s, rounded half up.
+- **Atomic writes:** the album is written to a hidden `.cs-export-*` folder in the artist folder (same filesystem), then renamed into place. `overwrite` swaps the folders and deletes the old one afterwards. The plan is validated (contiguous, from 0 to the audio's end) before anything is written.
+- **Speed (2-hour show, 20 tracks):** FLAC ~9 s, MP3 stream copy ~1 s.

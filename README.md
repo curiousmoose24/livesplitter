@@ -22,6 +22,28 @@ The slow model test looks for them in `.models/` (gitignored) or `$CS_TEST_MODEL
 .venv/bin/python -c "from pathlib import Path; from concert_splitter.signals.panns import ensure_weights; ensure_weights(Path('.models'))"
 ```
 
+## Output and beets
+
+Albums are written to `output_dir/<Artist>/<YYYY-MM-DD> - <Venue>/<NN> - <Title>.<ext>`,
+with `cover.jpg`, a `.cue` sheet over the original recording and `plan.json` (re-split
+without re-analyzing). FLAC and other lossless sources are cut sample-exactly; MP3, AAC,
+Opus and Vorbis are stream-copied with cuts on codec frames. No packet is lost, but decoders
+restart at each cut, so playback across a boundary drops a few milliseconds (Opus ~2 ms,
+MP3 ~11 ms, Vorbis ~21 ms) or, for AAC, adds ~21 ms of decoder warm-up. Cuts usually sit in
+applause, where this is inaudible. For sample-exact, gapless tracks set
+`CS_EXACT_LOSSY_CUTS=true`: each track is re-encoded once with the source codec and
+bitrate. Tags mark the album `releasetype=live`.
+
+If the library is managed by beets, don't let it re-match the tracks: beets tends to
+replace live tracks with the studio release's metadata. Either import as-is,
+
+```sh
+beet import -A "/music/The Band/2024-05-17 - The Fillmore"
+```
+
+or point `CS_OUTPUT_DIR` at a staging folder outside the paths beets imports from, and
+move albums into the library yourself.
+
 ## Third-party models and data
 
 - Sound events use PANNs CNN14 (16 kHz) by Qiuqiang Kong et al., "PANNs: Large-Scale

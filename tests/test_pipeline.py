@@ -10,7 +10,7 @@ from concert_splitter.log import JsonFormatter
 from concert_splitter.models import AudioAssets, Job, Priors, SignalSet, SourceKind, SplitPlan
 
 
-def test_run_builds_a_plan_and_export_is_next(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_run_builds_a_plan(monkeypatch: pytest.MonkeyPatch) -> None:
     assets = AudioAssets(
         analysis_wav=Path("/w/analysis.wav"),
         source_audio=Path("/input/show.flac"),
@@ -24,8 +24,6 @@ def test_run_builds_a_plan_and_export_is_next(monkeypatch: pytest.MonkeyPatch) -
     plan = pipeline.run(job, Settings())
     assert plan.job_id == job.id
     assert [(s.start_s, s.end_s, s.title) for s in plan.segments] == [(0.0, 60.0, "Track 01")]
-    with pytest.raises(NotImplementedError, match="task 09"):
-        pipeline.export(plan, assets, Settings())
 
 
 def test_given_priors_skip_the_priors_stage(monkeypatch: pytest.MonkeyPatch) -> None:

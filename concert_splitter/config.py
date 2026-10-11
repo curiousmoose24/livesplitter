@@ -38,6 +38,11 @@ class Settings(BaseSettings):
 
     # Export
     auto_export_min_confidence: float | None = None
+    # Lossy sources are stream-copied (cuts on codec frames, within ~26 ms). True:
+    # re-encode each track with the source codec and bitrate for sample-exact cuts.
+    exact_lossy_cuts: bool = False
+    overwrite: bool = False  # replace an existing album folder instead of adding " (2)"
+    export_genre: str = "Live"
 
     # Ingest (YouTube comments are slow to fetch, so they are opt-in and capped)
     fetch_comments: bool = False
