@@ -66,3 +66,14 @@ Map the combination into 0–1 with a logistic function. Record `reasons`, for e
 - A segue test (two songs joined with no applause) is found through novelty, tempo or key.
 - Expected durations that are wrong by 50% still give correct cuts when the signals are strong. The length prior must not dominate.
 - On a 2-hour, 20-song input, the run takes under 10 s.
+
+## Implementation notes
+- `align` returns the interior cuts only. 0 and `duration_s` are implied, and task 08 builds the segments from them.
+- The weights live in config as `align_weights`, a dict keyed by signal name, e.g. `CS_ALIGN_WEIGHTS='{"gap_score":0.4,...}'`. Task 13 adds `"cue_phrase": 0.15` there. `b(t)` is the weighted mean over the signals that are present.
+- Candidates are the top-K peaks of `b`, the known starts, and the song starts implied by the expected lengths. A 30 s grid is added only when there are too few of these.
+- Expected lengths are rescaled so that together they fill the recording, clamped to ×0.5–×2. Live versions run long, and segments also hold the applause, so only the relative lengths are trusted. The length penalty is the squared log-ratio, plus `2×` the squared excess beyond `±duration_tolerance`, times `align_lambda_len = 0.6`. On simulated shows this rejects a strong mid-song crowd cheer in favor of a weak segue, and still places every cut correctly when per-song durations are off by up to ±50%.
+- `min_song_s` is a large finite penalty rather than infinite, so there is always a solution.
+- With a setlist, even a recording shorter than `2·min_song_s` is cut. With complete timestamps, a timestamp whose ±15 s window holds no candidate (e.g. past the end of the audio) frees only its own cut. If the windows still can't be satisfied, alignment falls back to a free search.
+- Mode B: a cost made only of positive per-cut terms would always choose zero cuts. So a candidate that is not cut also costs `−log(ε + 1 − b)`, and every cut adds `β` (`align_beta = −0.5`). Segments over 600 s pay the length penalty. On simulated 2-hour, 20-song shows this gives 17–19 cuts with 0–2 false ones. Lowering `β` finds more segues, but also adds more false cuts.
+- Confidence is the logistic of `−2 + 4·b + 4·margin + 1.5·agreement`. The margin is measured over the best rival within ±30 s, outside the cut's own bump (where `b` stays above half the peak). Agreement is +1 within 5 s of a known start and −1 beyond 15 s.
+- An alignment takes milliseconds for a 2-hour show.

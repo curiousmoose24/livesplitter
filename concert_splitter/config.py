@@ -88,6 +88,25 @@ class Settings(BaseSettings):
     silence_threshold_db: float = Field(default=-35.0, le=0.0)
     silence_min_s: float = Field(default=0.5, gt=0.0)
 
+    # Boundary alignment (task 07). Evidence curve b(t) = Σ weight·signal / Σ weight, over
+    # the signals present; keys are signal names (task 13 adds "cue_phrase").
+    align_weights: dict[str, float] = Field(
+        default_factory=lambda: {
+            "gap_score": 0.4,
+            "novelty": 0.2,
+            "tempo_change": 0.1,
+            "key_change": 0.1,
+            "energy_dip": 0.1,
+            "silence": 0.1,
+        }
+    )
+    align_lambda_len: float = Field(default=0.6, ge=0.0)  # weight of the song-length prior
+    align_lambda_known: float = Field(default=0.1, ge=0.0)  # per second off a known start
+    # No setlist: per-cut penalty (nats). 0 cuts where b ≈ 0.5; lower means more cuts.
+    align_beta: float = -0.5
+    align_min_peak_distance_s: float = Field(default=20.0, gt=0.0)
+    align_refine_window_s: float = Field(default=15.0, gt=0.0)  # complete timestamps: ± this
+
     # Hardware
     device: Device = "auto"
 
