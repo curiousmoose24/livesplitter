@@ -30,7 +30,9 @@ def ydl_options(job_dir: Path, settings: Settings) -> dict[str, Any]:
             {"key": "FFmpegThumbnailsConvertor", "format": "jpg", "when": "before_dl"}
         ],
         "getcomments": settings.fetch_comments,
-        "extractor_args": {"youtube": {"max_comments": [str(settings.max_comments)]}},
+        # max-comments, max-parents, max-replies: replies never carry the setlist (task 03
+        # ignores them), so spend the whole budget on top-level comments.
+        "extractor_args": {"youtube": {"max_comments": [str(settings.max_comments), "all", "0"]}},
         "quiet": True,
         "no_warnings": True,
         "noprogress": True,

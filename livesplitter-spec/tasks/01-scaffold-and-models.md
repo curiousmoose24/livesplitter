@@ -37,7 +37,7 @@ Create the package skeleton, the shared data models every other task depends on,
    - `SignalSet` — fields:
      - `frame_hop_s`
      - a dict of name → 1-D numpy array, aligned to the same frame grid
-     - must be serializable to `.npz`
+     - must be serializable to `.npz`: `save(path, cache_key=None)` (atomic) and `load(path)`; `load_cached(path, cache_key) -> SignalSet | None` returns `None` when the file is missing, corrupt or saved under another key (the signal caches of tasks 05/06)
    - `Boundary` — fields:
      - `time_s`
      - `confidence: float` (0–1)
@@ -73,7 +73,7 @@ Create the package skeleton, the shared data models every other task depends on,
    run(job) -> SplitPlan  # ingest → priors → signals → decide
    export(plan, assets, settings) -> list[Path]  # matches task 09
    ```
-   `analyze(job) -> (SplitPlan, AudioAssets)` is also exposed so callers (task 10) keep the assets that export needs.
+   `analyze(job, settings=None, priors=None) -> (SplitPlan, AudioAssets)` is also exposed so callers (task 10) keep the assets that export needs. Passing `priors` skips the priors stage (task 11's "Re-run with these priors"). `ingest` reuses `work_dir/<job>/assets.json` from an earlier complete run of the same job, so re-runs don't download or decode again.
    Each stage calls a function that later tasks implement. Until then the stubs raise `NotImplementedError`.
 
 ## Acceptance criteria

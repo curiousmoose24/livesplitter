@@ -15,7 +15,7 @@ from concert_splitter.decide.segments import build_plan
 from concert_splitter.export import export as export_plan
 from concert_splitter.ingest import ingest
 from concert_splitter.log import stage_timer
-from concert_splitter.models import AudioAssets, Job, SignalSet, SplitPlan
+from concert_splitter.models import AudioAssets, Job, Priors, SignalSet, SplitPlan
 from concert_splitter.priors.online import build_priors
 from concert_splitter.signals.events import sound_event_signals
 from concert_splitter.signals.structure import structure_signals
@@ -27,13 +27,19 @@ def compute_signals(assets: AudioAssets, settings: Settings) -> SignalSet:
     return sound_event_signals(assets, settings).merge(structure_signals(assets, settings))
 
 
-def analyze(job: Job, settings: Settings | None = None) -> tuple[SplitPlan, AudioAssets]:
-    """Run every analysis stage; return the plan and the assets export needs."""
+def analyze(
+    job: Job, settings: Settings | None = None, priors: Priors | None = None
+) -> tuple[SplitPlan, AudioAssets]:
+    """Run every analysis stage; return the plan and the assets export needs.
+
+    ``priors`` skips the priors stage (review UI: "re-run with these priors").
+    """
     settings = settings or Settings()
     with stage_timer(log, "ingest", job_id=job.id):
         assets = ingest(job, settings)
-    with stage_timer(log, "priors", job_id=job.id):
-        priors = build_priors(assets, job, settings)
+    if priors is None:
+        with stage_timer(log, "priors", job_id=job.id):
+            priors = build_priors(assets, job, settings)
     with stage_timer(log, "signals", job_id=job.id):
         signals = compute_signals(assets, settings)
     with stage_timer(log, "decide", job_id=job.id):
@@ -42,8 +48,8 @@ def analyze(job: Job, settings: Settings | None = None) -> tuple[SplitPlan, Audi
     return plan, assets
 
 
-def run(job: Job, settings: Settings | None = None) -> SplitPlan:
-    return analyze(job, settings)[0]
+def run(job: Job, settings: Settings | None = None, priors: Priors | None = None) -> SplitPlan:
+    return analyze(job, settings, priors)[0]
 
 
 def export(plan: SplitPlan, assets: AudioAssets, settings: Settings | None = None) -> list[Path]:

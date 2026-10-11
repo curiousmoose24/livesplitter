@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import calendar
 import datetime as dt
+import functools
 import itertools
 import logging
 import re
+import statistics
 import unicodedata
 from collections.abc import Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any, Literal
 
 from concert_splitter.config import Settings
@@ -18,6 +20,11 @@ from concert_splitter.models import AudioAssets, Job, Priors, SetlistEntry
 log = logging.getLogger(__name__)
 
 MIN_ENTRIES = 3
+# A list that stops long before the recording ends is partial (or a "best moments"
+# comment), not a setlist: treating it as complete would force too few songs.
+MAX_TAIL_S = 20 * 60
+# Median spacing below this is moments, not songs ("1:00 lol 1:30 omg 2:00 wow").
+MIN_MEDIAN_SPACING_S = 60.0
 
 CandidateSource = Literal["chapters", "description", "comments"]
 
@@ -36,6 +43,12 @@ _NUMBERING_RE = re.compile(r"^(?:#\s*\d{1,3}\b|\d{1,3}\s*(?:[.)\]:](?!\d)|[-–�
 _BARE_NUMBER_RE = re.compile(r"#?\d{1,3}")
 _EDGE_CHARS = frozenset(" \t-–—|:•·*>~=→»►▶▸♪♫,;/\\")
 _QUOTES = {'"': '"', "“": "”", "'": "'", "‘": "’", "«": "»"}
+
+
+@functools.lru_cache(maxsize=32)
+def compile_patterns(patterns: tuple[str, ...]) -> tuple[re.Pattern[str], ...]:
+    """Case-insensitive regexes from config, compiled once per distinct list."""
+    return tuple(re.compile(p, re.IGNORECASE) for p in patterns)
 
 
 def parse_ts(text: str) -> float | None:
@@ -138,29 +151,34 @@ class Candidate:
     entries: list[tuple[float, str]]
     likes: int = 0
     origin: str = ""  # comment id etc., for logging
-    notes: list[str] = field(default_factory=list)
 
 
-def _is_nonsong(title: str, patterns: list[re.Pattern[str]]) -> bool:
+def is_nonsong(title: str, patterns: Iterable[re.Pattern[str]]) -> bool:
     return any(p.search(title) for p in patterns)
 
 
 def qualify(
-    entries: list[tuple[float, str]], duration_s: float, nonsong: list[re.Pattern[str]]
+    entries: list[tuple[float, str]], duration_s: float, nonsong: Iterable[re.Pattern[str]]
 ) -> tuple[list[tuple[float, str]] | None, str]:
     """Filter non-song entries, then validate. Returns ``(entries | None, reason)``."""
     times = [t for t, _ in entries]
     if any(b <= a for a, b in itertools.pairwise(times)):
         return None, "not strictly increasing"
-    songs = [(t, title) for t, title in entries if not _is_nonsong(title, nonsong)]
+    songs = [(t, title) for t, title in entries if not is_nonsong(title, nonsong)]
     if len(songs) < MIN_ENTRIES:
         return None, f"only {len(songs)} song entries"
-    if songs[-1][0] >= duration_s:
-        return None, f"last start {songs[-1][0]:.0f}s beyond duration {duration_s:.0f}s"
+    last = songs[-1][0]
+    if last >= duration_s:
+        return None, f"last start {last:.0f}s beyond duration {duration_s:.0f}s"
+    if duration_s - last > MAX_TAIL_S:
+        return None, f"list ends {duration_s - last:.0f}s before the recording does"
+    spacing = statistics.median(b - a for (a, _), (b, _) in itertools.pairwise(songs))
+    if spacing < MIN_MEDIAN_SPACING_S:
+        return None, f"median spacing {spacing:.0f}s is too short for songs"
     return songs, "ok"
 
 
-def _candidates(meta: dict[str, Any], strip: list[re.Pattern[str]]) -> Iterable[Candidate]:
+def _candidates(meta: dict[str, Any], strip: Iterable[re.Pattern[str]]) -> Iterable[Candidate]:
     chapters = meta.get("chapters") or []
     if len(chapters) >= MIN_ENTRIES:
         entries = []
@@ -185,8 +203,8 @@ def choose_candidate(
     meta: dict[str, Any], duration_s: float, settings: Settings
 ) -> Candidate | None:
     """Chapters, then description, then the comment with the most entries (ties: likes)."""
-    strip = [re.compile(p, re.IGNORECASE) for p in settings.title_strip_patterns]
-    nonsong = [re.compile(p, re.IGNORECASE) for p in settings.nonsong_title_patterns]
+    strip = compile_patterns(tuple(settings.title_strip_patterns))
+    nonsong = compile_patterns(tuple(settings.nonsong_title_patterns))
     best_comment: Candidate | None = None
     for cand in _candidates(meta, strip):
         if not cand.entries:
@@ -250,6 +268,8 @@ _NOISE_PHRASE_RE = re.compile(
     re.I,
 )
 _YEAR_RE = re.compile(r"(?<!\d)(?:19|20)\d{2}(?!\d)")
+_CLOSE = {"(": ")", "[": "]"}
+_OPEN = {")": "(", "]": "["}
 _SEP_RE = re.compile(r"\s+[-–—|]\s+|\s*\|\s*|\s*//\s*")
 _MARKERS = [
     (re.compile(r"\blive\s+(?:at|from)\b", re.I), "venue"),
@@ -293,11 +313,18 @@ def extract_date(text: str) -> tuple[dt.date | None, str]:
     return None, text
 
 
-def _tidy(s: str | None) -> str | None:
+def _tidy(s: str | None, drop_years: bool = False) -> str | None:
     if s is None:
         return None
-    s = re.sub(r"\s+", " ", s)
-    s = _strip_edges(s.strip(" ,.-–—|:()[]"))
+    if drop_years:  # only for places: "Glastonbury 2019" → "Glastonbury", but "The 1975" stays
+        s = _YEAR_RE.sub(" ", s)
+    s = _strip_edges(re.sub(r"\s+", " ", s))
+    # Drop only unbalanced brackets left over from splitting; keep "R.E.M." and "Sunn O)))".
+    # A leftover bracket stands alone ("( Venue", "Venue )"); one glued to a word is a name.
+    while len(s) > 1 and s[0] in "([" and s[1] == " " and s.count(s[0]) > s.count(_CLOSE[s[0]]):
+        s = _strip_edges(s[1:])
+    while len(s) > 1 and s[-1] in ")]" and s[-2] == " " and s.count(s[-1]) > s.count(_OPEN[s[-1]]):
+        s = _strip_edges(s[:-1])
     return s or None
 
 
@@ -311,7 +338,6 @@ def parse_title(title: str | None) -> TitleInfo:
     s = _BRACKET_RE.sub(lambda m: " " if _NOISE_WORD_RE.search(m.group(1)) or
                         _YEAR_RE.fullmatch(m.group(1).strip()) else m.group(0), s)  # fmt: skip
     s = _NOISE_PHRASE_RE.sub(" ", s)
-    s = _YEAR_RE.sub(" ", s)
 
     info = TitleInfo(date=date)
     for regex, kind in _MARKERS:
@@ -323,20 +349,21 @@ def parse_title(title: str | None) -> TitleInfo:
         rest = _BRACKET_RE.split(rest)[0]
         place, _, city = rest.partition(",")
         if kind == "city":
-            info.city = _tidy(place)
+            info.city = _tidy(place, drop_years=True)
         else:
-            info.venue = _tidy(place)
-            info.city = _tidy(city.split(",")[0]) if city else None
+            info.venue = _tidy(place, drop_years=True)
+            info.city = _tidy(city.split(",")[0], drop_years=True) if city else None
         return info
 
     parts = [p for p in (_tidy(x) for x in _SEP_RE.split(s)) if p]
-    parts = [p for p in parts if not re.fullmatch(r"(?:live|in concert)", p, re.I)]
+    parts = [p for p in parts if not re.fullmatch(r"(?:live|in concert|(?:19|20)\d{2})", p, re.I)]
     if parts:
         info.artist = _tidy(re.sub(r"\s+live$", "", parts[0], flags=re.I))
     # Taper style "Artist - Venue, City": only trust a bare segment when it has a comma.
     if len(parts) > 1 and "," in parts[1]:
         venue, _, city = parts[1].partition(",")
-        info.venue, info.city = _tidy(venue), _tidy(city.split(",")[0])
+        info.venue = _tidy(venue, drop_years=True)
+        info.city = _tidy(city.split(",")[0], drop_years=True)
     return info
 
 

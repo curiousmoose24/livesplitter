@@ -190,7 +190,9 @@ def test_musicbrainz_request_shape(settings: Settings) -> None:
     lookup_duration(ARTIST, 'Say "Hi"', settings=settings, http=_client(session, settings))
     ((url, params, headers),) = session.calls
     assert url == MUSICBRAINZ_RECORDING
-    assert params["query"] == 'recording:"Say \\"Hi\\"" AND artist:"The Example Band"'
+    assert params["query"] == (
+        'recording:"Say \\"Hi\\"" AND artist:"The Example Band" AND status:official'
+    )
     assert params["fmt"] == "json"
     assert headers["User-Agent"] == settings.musicbrainz_user_agent
 
@@ -317,7 +319,7 @@ def test_complete_source_timestamps_win_without_network(settings: Settings) -> N
     session = FakeSession(setlists=_fixture("setlistfm/search_two_shows.json"))
     meta = {
         "title": "The Example Band @ The Imaginary Ballroom, Shelbyville 14/06/2019",
-        "description": "0:00 Song A\n4:10 Song B\n9:00 Song C",
+        "description": "0:00 Song A\n4:10 Song B\n9:00 Song C\n1:22:00 Song D",
     }
     job = Job(source="x", kind=SourceKind.youtube)
     priors = build_priors(_assets(meta), job, settings, http=_client(session, settings))
@@ -351,7 +353,7 @@ def test_setlistfm_with_musicbrainz_durations(settings: Settings) -> None:
 
     mb_queries = [p["query"] for u, p, _ in session.calls if u == MUSICBRAINZ_RECORDING]
     assert len(mb_queries) == 5  # the unknown song is not looked up
-    assert 'recording:"Borrowed Tune" AND artist:"Other Artist"' in mb_queries
+    assert any('recording:"Borrowed Tune" AND artist:"Other Artist"' in q for q in mb_queries)
 
 
 def test_overrides_drive_the_search(settings: Settings) -> None:
@@ -381,3 +383,46 @@ def test_nothing_available_gives_empty_priors(tmp_path: Path) -> None:
 
     bare = build_priors(_assets({}), job, settings, http=_client(session, settings))
     assert bare.source == "none" and bare.entries == []
+
+
+def test_other_artists_from_substring_search_ignored(settings: Settings) -> None:
+    body = _fixture("setlistfm/search_two_shows.json")
+    body["setlist"][1]["artist"]["name"] = "The Example Band Tribute Act"
+    http = _client(FakeSession(setlists=body), settings)
+    best = search_setlist(ARTIST, DATE, "Imaginary Ballroom", None, settings=settings, http=http)
+    assert best is not None and best["id"] == "63d6a2b1"
+
+
+def _advance(monkeypatch: pytest.MonkeyPatch, days: float) -> None:
+    import concert_splitter.priors.http as http_mod
+
+    now = http_mod.time.time()
+    monkeypatch.setattr(http_mod.time, "time", lambda: now + days * 24 * 3600)
+
+
+def test_not_found_rechecked_after_a_day(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    session = FakeSession(setlists=None)
+    fetch_setlist(ARTIST, DATE, settings=settings, http=_client(session, settings))
+    _advance(monkeypatch, 2)
+    fetch_setlist(ARTIST, DATE, settings=settings, http=_client(session, settings))
+    assert len(session.calls) == 2
+
+
+@pytest.mark.parametrize(("days_ago", "refetched"), [(5, True), (400, False)])
+def test_recent_show_setlists_expire_quickly(
+    days_ago: int, refetched: bool, settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    session = FakeSession(setlists=_fixture("setlistfm/search_two_shows.json"))
+    date = dt.date.today() - dt.timedelta(days=days_ago)
+    fetch_setlist(ARTIST, date, settings=settings, http=_client(session, settings))
+    _advance(monkeypatch, 2)
+    fetch_setlist(ARTIST, date, settings=settings, http=_client(session, settings))
+    assert len(session.calls) == (2 if refetched else 1)
+
+
+def test_default_client_shared_so_rate_limit_holds(settings: Settings) -> None:
+    from concert_splitter.priors.online import default_client
+
+    assert default_client(settings) is default_client(settings.model_copy())

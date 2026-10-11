@@ -129,3 +129,32 @@ def test_validation_bounds() -> None:
         Boundary(time_s=1.0, confidence=1.5)
     with pytest.raises(ValidationError):
         Segment(index=0, start_s=10.0, end_s=10.0, title="x", confidence=0.5)
+
+
+def test_signalset_cache_key_roundtrip(tmp_path: Path) -> None:
+    ss = SignalSet(signals={"gap_score": np.linspace(0, 1, 50)})
+    path = tmp_path / "signals_events.npz"
+    ss.save(path, cache_key="abc123")
+    assert SignalSet.load_cached(path, "abc123") == ss
+    assert SignalSet.load_cached(path, "other") is None
+    assert SignalSet.load(path) == ss  # key is not a signal
+    assert not list(tmp_path.glob("*.part"))
+
+
+def test_signalset_load_cached_missing_or_corrupt(tmp_path: Path) -> None:
+    path = tmp_path / "s.npz"
+    assert SignalSet.load_cached(path, "k") is None
+    path.write_bytes(b"PK\x03\x04 truncated")
+    assert SignalSet.load_cached(path, "k") is None
+    SignalSet(signals={"a": [1.0]}).save(path)  # saved without a key
+    assert SignalSet.load_cached(path, "k") is None
+
+
+def test_signalset_reserved_names(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="reserved"):
+        SignalSet(signals={"__cache_key__": [1.0]}).save(tmp_path / "s.npz")
+
+
+def test_blank_overrides_become_none() -> None:
+    o = JobOverrides.model_validate({"artist": " ", "date": "", "venue": " Venue ", "city": None})
+    assert (o.artist, o.date, o.venue, o.city) == (None, None, "Venue", None)

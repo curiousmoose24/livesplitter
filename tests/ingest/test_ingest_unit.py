@@ -1,6 +1,7 @@
 """Ingest unit tests. subprocess, ffprobe and yt-dlp are mocked; no media is touched."""
 
 import subprocess
+import sys
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -117,7 +118,7 @@ def test_probe_invalid_json(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_extract_copy_cmd() -> None:
     cmd = tools.extract_copy_cmd(Path("/in/a.mp4"), 1, Path("/w/source.m4a"))
     assert cmd == [
-        "ffmpeg", "-nostdin", "-hide_banner", "-y", "-i", "/in/a.mp4",
+        "ffmpeg", "-nostdin", "-hide_banner", "-nostats", "-y", "-i", "/in/a.mp4",
         "-map", "0:1", "-vn", "-sn", "-dn", "-c:a", "copy", "-map_metadata", "0",
         "/w/source.m4a",
     ]  # fmt: skip
@@ -132,7 +133,7 @@ def test_extract_flac_cmd_transcodes_to_flac() -> None:
 def test_analysis_wav_cmd() -> None:
     cmd = tools.analysis_wav_cmd(Path("/in/a.flac"), 0, Path("/w/analysis.wav.part"))
     assert cmd == [
-        "ffmpeg", "-nostdin", "-hide_banner", "-y", "-i", "/in/a.flac",
+        "ffmpeg", "-nostdin", "-hide_banner", "-nostats", "-y", "-i", "/in/a.flac",
         "-map", "0:0", "-vn", "-sn", "-dn",
         "-ac", "1", "-ar", "22050", "-c:a", "pcm_s16le",
         "-map_metadata", "-1", "-f", "wav", "/w/analysis.wav.part",
@@ -204,10 +205,21 @@ def test_extract_audio_prefers_stream_copy(tmp_path: Path, monkeypatch: pytest.M
 def test_extract_audio_falls_back_to_flac(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     rec = CmdRecorder(fail_when="copy")
     monkeypatch.setattr(local, "run_cmd", rec)
-    out = local.extract_audio(Path("/in/a.avi"), _info(REAL_VIDEO, _audio(1, "pcm_u8")), tmp_path)
+    out = local.extract_audio(Path("/in/a.mkv"), _info(REAL_VIDEO, _audio(1, "ac3")), tmp_path)
     assert out == tmp_path / "source.flac"
     assert [c[c.index("-c:a") + 1] for c in rec.calls] == ["copy", "flac"]
     assert not (tmp_path / "source.mka").exists()  # failed partial output removed
+
+
+@pytest.mark.parametrize("codec", ["pcm_s16le", "pcm_s24be", "truehd", "wavpack"])
+def test_extract_audio_lossless_goes_straight_to_flac(
+    codec: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rec = CmdRecorder()
+    monkeypatch.setattr(local, "run_cmd", rec)
+    out = local.extract_audio(Path("/in/a.mov"), _info(REAL_VIDEO, _audio(1, codec)), tmp_path)
+    assert out == tmp_path / "source.flac"
+    assert [c[c.index("-c:a") + 1] for c in rec.calls] == ["flac"]
 
 
 def test_file_meta_normalizes_chapters() -> None:
@@ -341,7 +353,8 @@ def test_ydl_options_comments_opt_in(tmp_path: Path, monkeypatch: pytest.MonkeyP
     monkeypatch.setenv("CS_MAX_COMMENTS", "50")
     opts = youtube.ydl_options(tmp_path, Settings())
     assert opts["getcomments"] is True
-    assert opts["extractor_args"]["youtube"]["max_comments"] == ["50"]
+    # 50 comments, any number of top-level threads, no replies
+    assert opts["extractor_args"]["youtube"]["max_comments"] == ["50", "all", "0"]
 
 
 def test_download_metadata(tmp_path: Path, fake_ydl: type[FakeYDL]) -> None:
@@ -382,10 +395,93 @@ def test_ingest_youtube_muxed_fallback_extracts_audio(
     settings: Settings, fake_ydl: type[FakeYDL], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     probes = iter([_info(REAL_VIDEO, _audio(1, "aac")), _info(_audio(0, "aac"))])
-    monkeypatch.setattr("concert_splitter.ingest.probe", lambda _p: next(probes))
+    wav = _info(_audio(0, "pcm_s16le"))
+    monkeypatch.setattr(
+        "concert_splitter.ingest.probe",
+        lambda p: wav if p.name == "analysis.wav" else next(probes),
+    )
     monkeypatch.setattr("concert_splitter.ingest.run_cmd", CmdRecorder())
     monkeypatch.setattr(local, "run_cmd", CmdRecorder())
     job = Job(source="https://youtu.be/x", kind=SourceKind.youtube)
     assets = ingest(job, settings)
     assert assets.source_audio.name == "source.m4a"
     assert assets.source_codec == "aac"
+
+
+# --- reuse and duration -----------------------------------------------------------
+
+
+def _audio_job(settings: Settings, monkeypatch: pytest.MonkeyPatch) -> tuple[Job, CmdRecorder]:
+    settings.input_dir.mkdir()
+    src = settings.input_dir / "show.mp3"
+    src.write_bytes(b"original")
+    rec = CmdRecorder()
+    monkeypatch.setattr("concert_splitter.ingest.run_cmd", rec)
+    return Job(source=str(src), kind=SourceKind.audio_file), rec
+
+
+def test_duration_comes_from_decoded_wav(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # VBR MP3 without a Xing header: the container duration is a bitrate guess.
+    job, _ = _audio_job(settings, monkeypatch)
+    monkeypatch.setattr(
+        "concert_splitter.ingest.probe",
+        lambda p: (
+            _info(_audio(0, "pcm_s16le"), duration="7203.5")
+            if p.name == "analysis.wav"
+            else _info(_audio(0, "mp3"), duration="6890.0")
+        ),
+    )
+    assert ingest(job, settings).duration_s == 7203.5
+
+
+def test_second_ingest_reuses_first(settings: Settings, monkeypatch: pytest.MonkeyPatch) -> None:
+    job, rec = _audio_job(settings, monkeypatch)
+    monkeypatch.setattr("concert_splitter.ingest.probe", lambda _p: _info(_audio(0, "mp3")))
+    first = ingest(job, settings)
+    second = ingest(job, settings)
+    assert second == first
+    assert len(rec.calls) == 1
+
+
+def test_changed_source_is_ingested_again(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    job, rec = _audio_job(settings, monkeypatch)
+    monkeypatch.setattr("concert_splitter.ingest.probe", lambda _p: _info(_audio(0, "mp3")))
+    ingest(job, settings)
+    Path(job.source).write_bytes(b"replaced with a different recording")
+    ingest(job, settings)
+    assert len(rec.calls) == 2
+
+
+def test_missing_work_files_are_ingested_again(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    job, rec = _audio_job(settings, monkeypatch)
+    monkeypatch.setattr("concert_splitter.ingest.probe", lambda _p: _info(_audio(0, "mp3")))
+    ingest(job, settings).analysis_wav.unlink()
+    ingest(job, settings)
+    assert len(rec.calls) == 2
+
+
+def test_youtube_is_not_downloaded_twice(
+    settings: Settings, fake_ydl: type[FakeYDL], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = []
+    real = youtube.download
+    monkeypatch.setattr(youtube, "download", lambda *a: calls.append(a) or real(*a))
+    monkeypatch.setattr("concert_splitter.ingest.run_cmd", CmdRecorder())
+    monkeypatch.setattr("concert_splitter.ingest.probe", lambda _p: _info(_audio(0, "opus")))
+    job = Job(source="https://youtu.be/x", kind=SourceKind.youtube)
+    ingest(job, settings)
+    ingest(job, settings)
+    assert len(calls) == 1
+
+
+def test_run_cmd_tolerates_undecodable_stderr() -> None:
+    # ffmpeg echoes tags in whatever encoding the file used (here latin-1 "café").
+    script = "import sys; sys.stderr.buffer.write(b'title: caf\\xe9'); sys.exit(1)"
+    with pytest.raises(IngestError, match="title: caf"):
+        tools.run_cmd([sys.executable, "-c", script])

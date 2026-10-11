@@ -7,7 +7,7 @@ import pytest
 from concert_splitter import pipeline
 from concert_splitter.config import Settings
 from concert_splitter.log import JsonFormatter
-from concert_splitter.models import AudioAssets, Job, SourceKind
+from concert_splitter.models import AudioAssets, Job, Priors, SignalSet, SourceKind, SplitPlan
 
 
 def test_run_unimplemented_stage_raises(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -21,6 +21,37 @@ def test_run_unimplemented_stage_raises(monkeypatch: pytest.MonkeyPatch) -> None
     job = Job(source="/input/show.flac", kind=SourceKind.audio_file)
     with pytest.raises(NotImplementedError, match="task 05"):
         pipeline.run(job, Settings())
+
+
+def test_given_priors_skip_the_priors_stage(monkeypatch: pytest.MonkeyPatch) -> None:
+    assets = AudioAssets(
+        analysis_wav=Path("/w/analysis.wav"),
+        source_audio=Path("/input/show.flac"),
+        source_codec="flac",
+        duration_s=60.0,
+    )
+    monkeypatch.setattr(pipeline, "ingest", lambda _job, _settings: assets)
+
+    def no_priors(*_a: object) -> None:
+        raise AssertionError("build_priors must not run")
+
+    monkeypatch.setattr(pipeline, "build_priors", no_priors)
+    seen: list[Priors] = []
+
+    def align(priors: Priors, *_a: object) -> list[object]:
+        seen.append(priors)
+        return []
+
+    monkeypatch.setattr(pipeline, "compute_signals", lambda *_a: SignalSet())
+    monkeypatch.setattr(pipeline, "align", align)
+    monkeypatch.setattr(
+        pipeline, "build_plan", lambda job, p, *_a: SplitPlan(job_id=job.id, priors=p)
+    )
+    edited = Priors(artist="Edited")
+    job = Job(source="/input/show.flac", kind=SourceKind.audio_file)
+    plan = pipeline.run(job, Settings(), priors=edited)
+    assert seen == [edited]
+    assert plan.priors == edited
 
 
 def test_json_formatter_includes_extra_fields() -> None:

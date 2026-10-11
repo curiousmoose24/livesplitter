@@ -26,6 +26,9 @@ _CODEC_CONTAINERS = {
     "mp3": ".mp3",
 }
 _LOSSLESS_CODECS = {"flac", "alac", "wavpack", "ape", "tta", "truehd", "mlp"}
+# Lossless codecs with no taggable audio-only container: extracted straight to FLAC.
+# Lossless → lossless, so this is not a lossy re-encode.
+_TO_FLAC_CODECS = {"wavpack", "ape", "tta", "truehd", "mlp"}
 
 
 class IngestError(RuntimeError):
@@ -35,7 +38,15 @@ class IngestError(RuntimeError):
 def run_cmd(args: list[str], timeout: float | None = None) -> subprocess.CompletedProcess[str]:
     log.debug("run", extra={"cmd": args})
     try:
-        proc = subprocess.run(args, capture_output=True, text=True, timeout=timeout, check=False)
+        # Tags in arbitrary encodings show up in ffmpeg's stderr: never fail on decoding them.
+        proc = subprocess.run(
+            args,
+            capture_output=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout,
+            check=False,
+        )
     except FileNotFoundError as e:
         raise IngestError(f"{args[0]} not found on PATH") from e
     except subprocess.TimeoutExpired as e:
@@ -113,10 +124,15 @@ def container_for_codec(codec: str) -> str:
     return _CODEC_CONTAINERS.get(codec, ".mka")
 
 
+def extract_as_flac(codec: str) -> bool:
+    """PCM and exotic lossless codecs go to FLAC: lossless, and taggable at export."""
+    return codec.startswith("pcm_") or codec in _TO_FLAC_CODECS
+
+
 def extract_copy_cmd(src: Path, stream_index: int, dst: Path) -> list[str]:
     """Stream-copy one audio stream out of a (video) container, no re-encode."""
     return [
-        "ffmpeg", "-nostdin", "-hide_banner", "-y", "-i", str(src),
+        "ffmpeg", "-nostdin", "-hide_banner", "-nostats", "-y", "-i", str(src),
         "-map", f"0:{stream_index}", "-vn", "-sn", "-dn",
         "-c:a", "copy", "-map_metadata", "0",
         str(dst),
@@ -126,7 +142,7 @@ def extract_copy_cmd(src: Path, stream_index: int, dst: Path) -> list[str]:
 def extract_flac_cmd(src: Path, stream_index: int, dst: Path) -> list[str]:
     """Fallback when stream copy fails: lossless transcode to FLAC."""
     return [
-        "ffmpeg", "-nostdin", "-hide_banner", "-y", "-i", str(src),
+        "ffmpeg", "-nostdin", "-hide_banner", "-nostats", "-y", "-i", str(src),
         "-map", f"0:{stream_index}", "-vn", "-sn", "-dn",
         "-c:a", "flac", "-map_metadata", "0",
         str(dst),
@@ -136,7 +152,7 @@ def extract_flac_cmd(src: Path, stream_index: int, dst: Path) -> list[str]:
 def analysis_wav_cmd(src: Path, stream_index: int, dst: Path) -> list[str]:
     """Mono, 22050 Hz, 16-bit PCM WAV for analysis. The only place we resample."""
     return [
-        "ffmpeg", "-nostdin", "-hide_banner", "-y", "-i", str(src),
+        "ffmpeg", "-nostdin", "-hide_banner", "-nostats", "-y", "-i", str(src),
         "-map", f"0:{stream_index}", "-vn", "-sn", "-dn",
         "-ac", "1", "-ar", str(ANALYSIS_SAMPLE_RATE), "-c:a", "pcm_s16le",
         "-map_metadata", "-1", "-f", "wav",

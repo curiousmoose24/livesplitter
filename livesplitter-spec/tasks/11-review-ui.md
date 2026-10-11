@@ -18,7 +18,7 @@ Put this in `concert_splitter/ui/`, served by the same FastAPI app at `/`.
    - Hover a boundary to see its `reasons`.
    - Keyboard: space to play or pause; `[` and `]` to jump to the previous or next boundary; play 5 s before and after a boundary to check it.
    - Editable album-level fields: artist, date, venue, city.
-   - Buttons: **Save** (`POST /jobs/{id}/plan`), **Export**, and **Re-run with these priors**.
+   - Buttons: **Save** (`POST /jobs/{id}/plan`), **Export**, and **Re-run with these priors** (`pipeline.analyze(job, settings, priors=...)`).
 3. **Auto-export threshold:** a setting in the UI that writes `auto_export_min_confidence`.
 4. **Access:** no auth by default. It is LAN- or tailnet-only and sits behind a reverse proxy. Document that it should not be exposed publicly without the proxy's SSO.
 

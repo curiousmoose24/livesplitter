@@ -22,6 +22,8 @@ import requests
 log = logging.getLogger(__name__)
 
 CACHE_TTL_S = 30 * 24 * 3600
+# "Not found" is often only "not yet" (setlists get added days after a show).
+NEGATIVE_TTL_S = 24 * 3600
 # Statuses worth caching: a hit, or a definite "nothing there".
 _CACHEABLE = {200, 404}
 # Throttled or overloaded (MusicBrainz answers 503 when over its rate limit): retry.
@@ -73,13 +75,16 @@ class JsonCache:
         canon = json.dumps([url, sorted((params or {}).items())], default=str)
         return hashlib.sha256(canon.encode()).hexdigest()
 
-    def get(self, key: str) -> Response | None:
+    def get(self, key: str, ttl_s: float | None = None) -> Response | None:
         path = self.directory / f"{key}.json"
         try:
             entry = json.loads(path.read_text())
         except (OSError, ValueError):
             return None
-        if time.time() - entry.get("fetched_at", 0) > self.ttl_s:
+        ttl = self.ttl_s if ttl_s is None else ttl_s
+        if entry.get("status") != 200:
+            ttl = min(ttl, NEGATIVE_TTL_S)
+        if time.time() - entry.get("fetched_at", 0) > ttl:
             return None
         return Response(status=entry["status"], body=entry["body"])
 
@@ -120,10 +125,14 @@ class HttpClient:
         url: str,
         params: Mapping[str, Any] | None = None,
         headers: Mapping[str, str] | None = None,
+        ttl_s: float | None = None,
     ) -> Response | None:
-        """Cached GET. Returns None on network failure or a non-JSON body."""
+        """Cached GET. Returns None on network failure or a non-JSON body.
+
+        ``ttl_s`` shortens the cache lifetime for answers that may still change.
+        """
         key = JsonCache.key(url, params)
-        if self.cache is not None and (hit := self.cache.get(key)) is not None:
+        if self.cache is not None and (hit := self.cache.get(key, ttl_s)) is not None:
             log.debug("http cache hit", extra={"url": url, "status": hit.status})
             return hit
 

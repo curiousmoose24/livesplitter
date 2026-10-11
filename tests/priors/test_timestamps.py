@@ -176,6 +176,18 @@ def test_list_past_duration_rejected() -> None:
     assert choose_candidate(meta, 3800.0, SETTINGS) is not None
 
 
+def test_list_ending_long_before_recording_rejected() -> None:
+    # "best moments" comment: increasing times, but the show runs on for another hour
+    meta = {"comments": [_comment("c", "12:30 that solo!!\n45:00 that bridge\n1:10:00 goosebumps")]}
+    assert choose_candidate(meta, 7200.0, SETTINGS) is None
+    assert choose_candidate(meta, 4500.0, SETTINGS) is not None
+
+
+def test_dense_moments_rejected() -> None:
+    meta = {"description": "1:00 lol\n1:30 omg\n2:00 wow\n2:40 here it comes"}
+    assert choose_candidate(meta, 400.0, SETTINGS) is None
+
+
 def test_fewer_than_three_rejected() -> None:
     meta = {"description": _desc((0, "A"), (300, "B"))}
     assert choose_candidate(meta, 4000.0, SETTINGS) is None
@@ -196,7 +208,7 @@ def test_chapters_beat_description() -> None:
         "chapters": _chapters((0, "Intro"), (60, "Song A"), (400, "Song B"), (800, "Song C")),
         "description": _desc(*SONGS),
     }
-    cand = choose_candidate(meta, 4000.0, SETTINGS)
+    cand = choose_candidate(meta, 1100.0, SETTINGS)
     assert cand is not None
     assert cand.source == "chapters"
     assert cand.entries == [(60.0, "Song A"), (400.0, "Song B"), (800.0, "Song C")]
@@ -216,7 +228,7 @@ def test_non_song_chapters_skipped_then_too_few_falls_back() -> None:
 
 def test_non_song_lines_dropped_from_description() -> None:
     text = "0:00 Intro\n1:10 Don't Stop\n5:00 crowd singing\n6:00 1979\n9:30 Tuning\n10:00 Hey Jude"
-    cand = choose_candidate({"description": text}, 4000.0, SETTINGS)
+    cand = choose_candidate({"description": text}, 900.0, SETTINGS)
     assert cand is not None
     assert [s for _, s in cand.entries] == ["Don't Stop", "1979", "Hey Jude"]
 
@@ -246,7 +258,7 @@ def test_comment_with_most_entries_wins() -> None:
 
 
 def test_comment_tie_broken_by_likes() -> None:
-    other = [(0.0, "A"), (300.0, "B"), (600.0, "C")]
+    other = [(0.0, "A"), (300.0, "B"), (3600.0, "C")]
     meta = {
         "comments": [
             _comment("few", _desc(*SONGS), likes=2),
@@ -293,6 +305,15 @@ TITLES = [
         "The National", dt.date(2014, 8, 8), "Haldern Pop", "Rees",
     ),
     ("Daft Punk", "Daft Punk", None, None, None),
+    (
+        "R.E.M. - Live at the Olympia, Dublin 2007",
+        "R.E.M.", None, "the Olympia", "Dublin",
+    ),
+    ("The 1975 - Live at Reading Festival 2016", "The 1975", None, "Reading Festival", None),
+    (
+        "Sunn O))) @ Roadburn, Tilburg 20/04/2019",
+        "Sunn O)))", dt.date(2019, 4, 20), "Roadburn", "Tilburg",
+    ),
 ]  # fmt: skip
 
 
@@ -329,6 +350,20 @@ def test_priors_complete_from_description() -> None:
     ]
     assert (priors.artist, priors.date, priors.venue, priors.city) == (
         "Pearl Jam", dt.date(2003, 5, 12), "Madison Square Garden", "New York",
+    )  # fmt: skip
+
+
+def test_blank_overrides_do_not_override() -> None:
+    meta = {"title": "Pearl Jam @ Madison Square Garden, New York 12/05/2003"}
+    job = Job(
+        source="x",
+        kind=SourceKind.youtube,
+        overrides=JobOverrides.model_validate({"artist": "  ", "date": "", "venue": "Override"}),
+    )
+    priors = priors_from_source(_assets(meta), job, SETTINGS)
+    assert priors is not None
+    assert (priors.artist, priors.date, priors.venue) == (
+        "Pearl Jam", dt.date(2003, 5, 12), "Override",
     )  # fmt: skip
 
 

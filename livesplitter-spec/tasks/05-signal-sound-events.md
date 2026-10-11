@@ -16,7 +16,7 @@ Put this in `concert_splitter/signals/events.py`, with one entry point: `sound_e
    - `music` = max(Music, Singing, and the main instrument classes)
    - `gap_score` = clip(applause + 0.5·speech − music, 0, 1), smoothed with a 1.5 s median filter
 4. **Device:** follow `settings.device`. Use CUDA when it is available, otherwise fall back to CPU, and log which device was used.
-5. **Caching:** cache the results as `work_dir/<job>/signals_events.npz`, keyed by a hash of the analysis WAV.
+5. **Caching:** cache the results as `work_dir/<job>/signals_events.npz`, keyed by a hash of the analysis WAV. Use `SignalSet.save(path, cache_key=...)` and `SignalSet.load_cached(path, cache_key)` from task 01.
 
 ## Acceptance criteria
 - On a synthetic fixture (tone music, then filtered pink-noise "applause", then tone), `gap_score` peaks inside the noise region.

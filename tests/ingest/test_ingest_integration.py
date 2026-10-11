@@ -105,5 +105,6 @@ def test_mp4_audio_stream_copied(media: dict[str, Path], settings: Settings) -> 
     assert _sha256(src) == before
     assert sorted(p.name for p in assets.analysis_wav.parent.iterdir()) == [
         "analysis.wav",
+        "assets.json",
         "source.m4a",
     ]

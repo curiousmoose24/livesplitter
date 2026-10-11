@@ -3,19 +3,21 @@
 from __future__ import annotations
 
 import datetime as dt
+import functools
 import logging
 import re
 import statistics
 import unicodedata
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from rapidfuzz import fuzz
 
 from concert_splitter.config import Settings
 from concert_splitter.models import AudioAssets, Job, Priors, SetlistEntry
-from concert_splitter.priors.http import HttpClient, JsonCache
-from concert_splitter.priors.timestamps import priors_from_source
+from concert_splitter.priors.http import NEGATIVE_TTL_S, HttpClient, JsonCache
+from concert_splitter.priors.timestamps import compile_patterns, is_nonsong, priors_from_source
 
 log = logging.getLogger(__name__)
 
@@ -24,6 +26,8 @@ MUSICBRAINZ_RECORDING = "https://musicbrainz.org/ws/2/recording"
 UNKNOWN_SONG = "Unknown"
 
 MATCH_MIN_RATIO = 90
+# Setlists for recent shows are still being added and corrected on setlist.fm.
+RECENT_SHOW_DAYS = 60
 # Release-group secondary types that are not a studio recording of the song.
 _NON_STUDIO_TYPES = {
     "live", "remix", "demo", "dj-mix", "mixtape/street", "interview", "spokenword",
@@ -37,8 +41,14 @@ _NON_STUDIO_WORDS = re.compile(
 
 
 def default_client(settings: Settings) -> HttpClient:
+    """One shared client per cache dir, so the rate limits hold across calls."""
+    return _shared_client(settings.config_dir / "cache" / "http")
+
+
+@functools.lru_cache(maxsize=4)
+def _shared_client(cache_dir: Path) -> HttpClient:
     return HttpClient(
-        JsonCache(settings.config_dir / "cache" / "http"),
+        JsonCache(cache_dir),
         # MusicBrainz allows 1 req/s; setlist.fm standard keys allow 2 req/s.
         min_interval_s={"musicbrainz.org": 1.0, "api.setlist.fm": 0.5},
     )
@@ -58,17 +68,21 @@ class SetlistSong:
 
 def songs_from_setlist(setlist: dict[str, Any], settings: Settings) -> list[SetlistSong]:
     """Flatten all sets (main + encores) in order. Tapes/intros dropped unless configured."""
-    nonsong = [re.compile(p, re.IGNORECASE) for p in settings.nonsong_title_patterns]
+    nonsong = compile_patterns(tuple(settings.nonsong_title_patterns))
     songs: list[SetlistSong] = []
     for s in (setlist.get("sets") or {}).get("set") or []:
         for song in s.get("song") or []:
             name = (song.get("name") or "").strip()
-            tape = bool(song.get("tape")) or any(p.search(name) for p in nonsong)
+            tape = bool(song.get("tape")) or is_nonsong(name, nonsong)
             cover = (song.get("cover") or {}).get("name")
             songs.append(SetlistSong(title=name or UNKNOWN_SONG, tape=tape, cover_artist=cover))
     if settings.setlistfm_include_tapes:
         return songs
     return [s for s in songs if not s.tape]
+
+
+def _same_artist(a: str, b: str) -> bool:
+    return fuzz.ratio(_norm(a), _norm(b)) >= MATCH_MIN_RATIO
 
 
 def _setlist_score(setlist: dict[str, Any], venue: str | None, city: str | None) -> float:
@@ -98,6 +112,7 @@ def search_setlist(
     if date is None:
         log.warning("setlist.fm skipped: concert date unknown", extra={"artist": artist})
         return None
+    recent = (dt.date.today() - date).days < RECENT_SHOW_DAYS
     resp = http.get_json(
         SETLISTFM_SEARCH,
         params={"artistName": artist, "date": date.strftime("%d-%m-%Y"), "p": 1},
@@ -105,6 +120,7 @@ def search_setlist(
             "x-api-key": settings.setlistfm_api_key.get_secret_value(),
             "Accept": "application/json",
         },
+        ttl_s=NEGATIVE_TTL_S if recent else None,
     )
     if resp is None or resp.status != 200 or not isinstance(resp.body, dict):
         log.warning(
@@ -113,7 +129,13 @@ def search_setlist(
                    "status": resp.status if resp else None},
         )  # fmt: skip
         return None
-    found = [s for s in resp.body.get("setlist") or [] if songs_from_setlist(s, settings)]
+    # artistName is a substring search: "Band" also returns "Band Tribute" shows.
+    found = [
+        s
+        for s in resp.body.get("setlist") or []
+        if _same_artist((s.get("artist") or {}).get("name") or "", artist)
+        and songs_from_setlist(s, settings)
+    ]
     if not found:
         log.warning(
             "setlist.fm: matching shows have no songs listed",
@@ -178,7 +200,7 @@ def _is_studio_recording(rec: dict[str, Any], artist: str, title: str) -> bool:
         return False
     credits = rec.get("artist-credit") or []
     names = [c.get("name") or (c.get("artist") or {}).get("name") or "" for c in credits]
-    if not any(fuzz.ratio(_norm(n), _norm(artist)) >= MATCH_MIN_RATIO for n in names):
+    if not any(_same_artist(n, artist) for n in names):
         return False
     for rel in rec.get("releases") or []:
         group = rel.get("release-group") or {}
@@ -203,7 +225,11 @@ def lookup_duration(
     resp = http.get_json(
         MUSICBRAINZ_RECORDING,
         params={
-            "query": f"recording:{_lucene_quote(title)} AND artist:{_lucene_quote(artist)}",
+            # status:official mirrors the local filter and cuts the response ~5x.
+            "query": (
+                f"recording:{_lucene_quote(title)} AND artist:{_lucene_quote(artist)}"
+                " AND status:official"
+            ),
             "fmt": "json",
             "limit": 100,
         },

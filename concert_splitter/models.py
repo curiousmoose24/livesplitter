@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import datetime as dt
 import math
+import os
 import uuid
+import zipfile
 from enum import StrEnum
 from pathlib import Path
 from typing import Any, Literal, Self
@@ -46,6 +48,15 @@ class JobOverrides(BaseModel):
     venue: str | None = None
     city: str | None = None
 
+    @field_validator("artist", "date", "venue", "city", mode="before")
+    @classmethod
+    def _blank_is_unset(cls, value: Any) -> Any:
+        # Forms and the API send "" for untouched fields; that must not override anything.
+        if isinstance(value, str):
+            value = value.strip()
+            return value or None
+        return value
+
 
 class Job(BaseModel):
     id: str = Field(default_factory=lambda: uuid.uuid4().hex)
@@ -84,6 +95,8 @@ class Priors(BaseModel):
 
 
 _NPZ_HOP_KEY = "__frame_hop_s__"
+_NPZ_CACHE_KEY = "__cache_key__"
+_NPZ_RESERVED = {_NPZ_HOP_KEY, _NPZ_CACHE_KEY}
 
 
 def frame_count(duration_s: float, frame_hop_s: float = FRAME_HOP_S) -> int:
@@ -148,19 +161,39 @@ class SignalSet(BaseModel):
             merged.update(other.signals)
         return SignalSet(frame_hop_s=self.frame_hop_s, signals=merged)
 
-    def save(self, path: Path) -> None:
-        if _NPZ_HOP_KEY in self.signals:
-            raise ValueError(f"signal name {_NPZ_HOP_KEY!r} is reserved")
-        hop = np.array(self.frame_hop_s, dtype=np.float64)
-        with Path(path).open("wb") as f:
-            np.savez(f, **{_NPZ_HOP_KEY: hop}, **self.signals)
+    def save(self, path: Path, cache_key: str | None = None) -> None:
+        """Write ``.npz`` atomically, so a crash never leaves a truncated cache file.
+
+        ``cache_key`` (e.g. a hash of the analysis WAV) is stored for ``load_cached``.
+        """
+        if reserved := _NPZ_RESERVED & self.signals.keys():
+            raise ValueError(f"signal names {sorted(reserved)} are reserved")
+        path = Path(path)
+        extra: dict[str, np.ndarray] = {_NPZ_HOP_KEY: np.array(self.frame_hop_s, dtype=np.float64)}
+        if cache_key is not None:
+            extra[_NPZ_CACHE_KEY] = np.array(cache_key)
+        tmp = path.with_name(path.name + ".part")
+        with tmp.open("wb") as f:
+            np.savez(f, **extra, **self.signals)
+        os.replace(tmp, path)
 
     @classmethod
     def load(cls, path: Path) -> SignalSet:
         with np.load(path, allow_pickle=False) as data:
             hop = float(data[_NPZ_HOP_KEY])
-            signals = {k: data[k] for k in data.files if k != _NPZ_HOP_KEY}
+            signals = {k: data[k] for k in data.files if k not in _NPZ_RESERVED}
         return cls(frame_hop_s=hop, signals=signals)
+
+    @classmethod
+    def load_cached(cls, path: Path, cache_key: str) -> SignalSet | None:
+        """The saved set if it exists, is readable and was saved with ``cache_key``."""
+        try:
+            with np.load(path, allow_pickle=False) as data:
+                if _NPZ_CACHE_KEY not in data.files or str(data[_NPZ_CACHE_KEY]) != cache_key:
+                    return None
+        except (OSError, ValueError, EOFError, zipfile.BadZipFile):
+            return None
+        return cls.load(path)
 
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, SignalSet):
