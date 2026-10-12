@@ -228,7 +228,8 @@ def _find_source(
 
 
 _CUE_INDEX = re.compile(r"^\s*INDEX\s+01\s+(\d+):(\d{2}):(\d{2})\s*$")
-_CUE_FIELD = re.compile(r'^\s*(TITLE|PERFORMER|REM DATE)\s+"?(.*?)"?\s*$')
+_CUE_FIELD = re.compile(r'^\s*(TITLE|PERFORMER|REM DATE|REM VENUE|REM CITY)\s+"?(.*?)"?\s*$')
+_ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 
 
 def plan_from_cue(text: str, duration_s: float) -> SplitPlan:
@@ -248,16 +249,19 @@ def plan_from_cue(text: str, duration_s: float) -> SplitPlan:
         raise typer.BadParameter("the cue sheet has no usable tracks")
     starts = [float(t["start"]) for t in tracks]  # type: ignore[arg-type]
     ends = [*starts[1:], duration_s]
-    date, place = None, ""
+    date = None
     if raw := album.get("REM DATE"):
         try:
             date = dt.date.fromisoformat(raw[:10])
         except ValueError:
             date = None
-    dash = "\u2013"  # album title: "YYYY-MM-DD <en dash> Venue, City"
-    if dash in album.get("TITLE", ""):
-        place = album["TITLE"].split(dash, 1)[1].strip()
-    venue, _, city = place.partition(",")
+    if "REM VENUE" in album or "REM CITY" in album:
+        venue, city = album.get("REM VENUE", ""), album.get("REM CITY", "")
+    else:  # older exports: the album title was "YYYY-MM-DD <en dash> Venue, City"
+        head, sep, place = album.get("TITLE", "").partition("\u2013")
+        if not (sep and _ISO_DATE.fullmatch(head.strip())):
+            place = ""
+        venue, _, city = place.partition(",")
     priors = Priors(artist=album.get("PERFORMER") or None, date=date,
                     venue=venue.strip() or None, city=city.strip() or None)  # fmt: skip
     segments = [

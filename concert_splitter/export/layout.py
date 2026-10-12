@@ -30,15 +30,14 @@ def safe_name(name: str, fallback: str = "Untitled") -> str:
 @dataclass(frozen=True)
 class Album:
     artist: str
-    title: str  # "YYYY-MM-DD – Venue, City" (en dash)  # noqa: RUF003
+    title: str  # the venue: the date is in its own tag, and the folder name
     folder: str  # "YYYY-MM-DD - Venue"
     date: str | None  # ISO date for the tag
 
     @classmethod
     def from_priors(cls, priors: Priors, fallback_title: str | None = None) -> Album:
         date = priors.date.isoformat() if priors.date else None
-        place = ", ".join(p for p in (priors.venue, priors.city) if p)
-        title = " – ".join(p for p in (date, place) if p) or fallback_title or "Live"  # noqa: RUF001
+        title = priors.venue or fallback_title or "Live"
         folder = f"{date or UNKNOWN_DATE} - {priors.venue}" if priors.venue else date
         if folder is None:
             folder = safe_name(fallback_title, UNKNOWN_DATE) if fallback_title else UNKNOWN_DATE
@@ -73,6 +72,10 @@ def cue_sheet(plan: SplitPlan, album: Album, source_name: str, genre: str) -> st
     lines = [f"REM GENRE {_q(genre)}"]
     if album.date:
         lines.append(f"REM DATE {album.date}")
+    if plan.priors.venue:  # for cs resplit: the album title is the venue alone
+        lines.append(f"REM VENUE {_q(plan.priors.venue)}")
+    if plan.priors.city:
+        lines.append(f"REM CITY {_q(plan.priors.city)}")
     lines += [
         'REM COMMENT "concert-splitter"',
         f"PERFORMER {_q(album.artist)}",

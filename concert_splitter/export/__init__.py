@@ -21,6 +21,7 @@ from pathlib import Path
 
 from concert_splitter import progress
 from concert_splitter.config import Settings
+from concert_splitter.export.cover import Cover, square_cover
 from concert_splitter.export.cut import CutPlan, cut_tracks, plan_cut
 from concert_splitter.export.layout import (
     UNKNOWN_ARTIST,
@@ -162,20 +163,21 @@ def _write_album(
         )
         write_tags(folder / name, tags, cover)
     if cover:
-        (folder / COVER_FILE).write_bytes(cover)
+        (folder / COVER_FILE).write_bytes(cover.data)
     cue = cue_sheet(plan, album, assets.source_audio.name, settings.export_genre)
     (folder / f"{album.folder}.cue").write_text(cue, encoding="utf-8")
     (folder / PLAN_FILE).write_text(plan.model_dump_json(indent=2), encoding="utf-8")
     return names, cut
 
 
-def _cover(assets: AudioAssets) -> bytes | None:
-    """The source's thumbnail (YouTube, converted to JPEG at download), if any."""
+def _cover(assets: AudioAssets) -> Cover | None:
+    """The source's thumbnail (YouTube, converted to JPEG at download) as square album
+    art, if there is one."""
     path = assets.source_meta.get("thumbnail")
     if not path:
         return None
     try:
-        return Path(path).read_bytes()
+        return square_cover(Path(path))
     except OSError:
         log.warning("thumbnail unreadable, no cover art", extra={"path": path})
         return None

@@ -16,6 +16,8 @@ from mutagen.mp4 import MP4, MP4Cover, MP4FreeForm
 from mutagen.oggopus import OggOpus
 from mutagen.oggvorbis import OggVorbis
 
+from concert_splitter.export.cover import Cover
+
 RELEASE_TYPE = "live"
 
 
@@ -32,7 +34,7 @@ class TrackTags:
     mbid: str | None = None  # MusicBrainz recording ID
 
 
-def write_tags(path: Path, tags: TrackTags, cover: bytes | None = None) -> None:
+def write_tags(path: Path, tags: TrackTags, cover: Cover | None = None) -> None:
     ext = path.suffix.lower()
     if ext == ".flac":
         _vorbis(FLAC(path), tags, cover, embed_as_block=True)
@@ -48,16 +50,19 @@ def write_tags(path: Path, tags: TrackTags, cover: bytes | None = None) -> None:
         raise ValueError(f"no tagger for {ext} files")
 
 
-def _picture(cover: bytes) -> Picture:
+def _picture(cover: Cover) -> Picture:
     pic = Picture()
     pic.type = 3  # front cover
     pic.mime = "image/jpeg"
     pic.desc = "Cover"
-    pic.data = cover
+    pic.width = cover.width
+    pic.height = cover.height
+    pic.depth = 24 if cover.width else 0  # bits per pixel: JPEG is 8-bit RGB
+    pic.data = cover.data
     return pic
 
 
-def _vorbis(f: FLAC | OggOpus | OggVorbis, t: TrackTags, cover: bytes | None,
+def _vorbis(f: FLAC | OggOpus | OggVorbis, t: TrackTags, cover: Cover | None,
             embed_as_block: bool = False) -> None:  # fmt: skip
     values = {
         "ARTIST": t.artist,
@@ -92,7 +97,7 @@ def _vorbis(f: FLAC | OggOpus | OggVorbis, t: TrackTags, cover: bytes | None,
     f.save()
 
 
-def _id3(path: Path, t: TrackTags, cover: bytes | None) -> None:
+def _id3(path: Path, t: TrackTags, cover: Cover | None) -> None:
     tags = ID3()
     tags.add(TPE1(encoding=3, text=t.artist))
     tags.add(TPE2(encoding=3, text=t.artist))
@@ -108,7 +113,7 @@ def _id3(path: Path, t: TrackTags, cover: bytes | None) -> None:
     if t.mbid:
         tags.add(UFID(owner="http://musicbrainz.org", data=t.mbid.encode("ascii")))
     if cover:
-        tags.add(APIC(encoding=3, mime="image/jpeg", type=3, desc="Cover", data=cover))
+        tags.add(APIC(encoding=3, mime="image/jpeg", type=3, desc="Cover", data=cover.data))
     tags.save(path, v2_version=4)
 
 
@@ -116,7 +121,7 @@ def _freeform(value: str) -> list[MP4FreeForm]:
     return [MP4FreeForm(value.encode("utf-8"))]
 
 
-def _mp4(path: Path, t: TrackTags, cover: bytes | None) -> None:
+def _mp4(path: Path, t: TrackTags, cover: Cover | None) -> None:
     f = MP4(path)
     if f.tags is None:
         f.add_tags()
@@ -136,5 +141,5 @@ def _mp4(path: Path, t: TrackTags, cover: bytes | None) -> None:
     if t.mbid:
         f.tags["----:com.apple.iTunes:MusicBrainz Track Id"] = _freeform(t.mbid)
     if cover:
-        f.tags["covr"] = [MP4Cover(cover, imageformat=MP4Cover.FORMAT_JPEG)]
+        f.tags["covr"] = [MP4Cover(cover.data, imageformat=MP4Cover.FORMAT_JPEG)]
     f.save()

@@ -331,7 +331,7 @@ def test_tags_and_cover_read_back(tmp_path: Path, name: str, encode: list[str]) 
     a = assets_for(src, {"title": "Show", "thumbnail": str(thumb),
                          "webpage_url": "https://youtu.be/xyz"})  # fmt: skip
     tracks = ex.export(plan_for(a.duration_s, CUTS, TITLES), a, settings(tmp_path))
-    album = "2024-05-17 – The Fillmore, San Francisco"  # noqa: RUF001
+    album = "The Fillmore"
     got = [_tags_of(t) for t in tracks]
     for i, g in enumerate(got):
         assert g["artist"] == g["albumartist"] == "The Band"

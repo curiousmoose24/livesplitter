@@ -133,6 +133,24 @@ def test_plan_from_our_cue_sheet_round_trips() -> None:
                                  venue="The Fillmore", city="San Francisco")  # fmt: skip
 
 
+@pytest.mark.parametrize(
+    ("rem", "title", "venue", "city"),
+    [
+        ('REM VENUE "Tiny Desk"\nREM CITY "Washington"', "Tiny Desk", "Tiny Desk", "Washington"),
+        ('REM VENUE "Tiny Desk"', "Tiny Desk", "Tiny Desk", None),
+        ("", "2024-05-17 \u2013 The Fillmore, San Francisco", "The Fillmore", "San Francisco"),
+        ("", "Some Video Title", None, None),  # the source title: not a place
+    ],
+)
+def test_cue_gives_the_venue_also_from_older_exports(
+    rem: str, title: str, venue: str | None, city: str | None
+) -> None:
+    cue = f'PERFORMER "The Band"\n{rem}\nTITLE "{title}"\nFILE "show.flac" WAVE\n'
+    cue += '  TRACK 01 AUDIO\n    TITLE "Song"\n    INDEX 01 00:00:00\n'
+    priors = plan_from_cue(cue, 30.0).priors
+    assert (priors.venue, priors.city) == (venue, city)
+
+
 def test_resplit_uses_the_decoded_length_the_plan_was_made_on(env: Settings) -> None:
     """Container durations can be minutes off (VBR MP3): the job store has the real one."""
     from concert_splitter.models import AudioAssets, Job, SourceKind

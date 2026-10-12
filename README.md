@@ -165,7 +165,8 @@ docker exec concert-splitter cs check            # JSON report; exit 1 if the GP
 ## Output and beets
 
 Albums are written to `output_dir/<Artist>/<YYYY-MM-DD> - <Venue>/<NN> - <Title>.<ext>`,
-with `cover.jpg`, a `.cue` sheet over the original recording and `plan.json` (re-split
+with `cover.jpg` (the YouTube thumbnail, black bars trimmed and padded square), a `.cue`
+sheet over the original recording and `plan.json` (re-split
 without re-analyzing). FLAC and other lossless sources are cut sample-exactly; MP3, AAC,
 Opus and Vorbis are stream-copied with cuts on codec frames. No packet is lost, but decoders
 restart at each cut, so playback across a boundary drops a few milliseconds (Opus ~2 ms,

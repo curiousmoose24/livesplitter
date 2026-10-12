@@ -20,7 +20,7 @@ Put this in `concert_splitter/export/`, with one entry point: `export(plan, asse
    - If the date is unknown, use `Unknown Date`.
 3. **Tags (mutagen), written to FLAC (Vorbis comments), MP3 (ID3v2.4) and M4A:**
    - `artist`, `albumartist`
-   - `album` = `YYYY-MM-DD – Venue, City`
+   - `album` = `Venue` (the date has its own tag and is in the folder name)
    - `title`
    - `tracknumber`, `tracktotal`
    - `date`
@@ -29,6 +29,8 @@ Put this in `concert_splitter/export/`, with one entry point: `export(plan, asse
    - MusicBrainz recording ID, when present
    - a `releasetype=live` style tag, so library tools treat the album as live
 4. **Cover art:** embed the YouTube thumbnail when there is one, and also write `cover.jpg` in the album folder.
+   - The thumbnail becomes square album art. Black letterbox or pillarbox bars are trimmed, but only when they come in a matching pair, so a dark stage edge is kept. The picture is then padded to a centred square with black bands, never cropped: stage shots have people at the edges.
+   - A FLAC or Ogg picture block records the image's width, height and depth.
 5. **Cue sheet:** write a `.cue` file and `plan.json` (the full `SplitPlan`) into the album folder. That lets you re-split later without re-analyzing.
 6. **Safety:** write everything to a temporary folder, then move it into place atomically. Never overwrite an existing album folder unless `overwrite=true`; otherwise suffix the folder name with ` (2)`.
 
@@ -51,7 +53,8 @@ This output may go into a beets-managed library. beets tends to re-match live tr
 - **Timeline:** cuts are in decoded samples from the first sample, like the analysis WAV, so a non-zero stream start time doesn't shift them. If the container's duration and the decoded length differ by more than 0.5 s (timestamp gaps), copy mode would cut by the wrong timeline, so export falls back to sample-exact cutting.
 - **Naming:**
   - Album folder: `YYYY-MM-DD - Venue`, then just the date, then the source title, then `Unknown Date`.
-  - Album tag: `YYYY-MM-DD – Venue, City`.
+  - Album tag: the venue alone, then the source title, then `Live`. No date and no city.
+  - The cue sheet carries `REM VENUE` and `REM CITY`, which `cs resplit` reads back. For cue sheets from older exports, whose album title was `YYYY-MM-DD – Venue, City`, it parses that title instead.
   - `NN` is zero-padded to the track count, with at least two digits.
   - Names are sanitized for SMB/Windows and capped at 200 bytes.
 - **Banter:** banter segments are exported as tracks too, so the album stays gapless.
