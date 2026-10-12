@@ -1,0 +1,404 @@
+"""Task 11: the review UI's pages, media, re-run and settings, and an edit round trip."""
+
+import datetime as dt
+import gzip
+import json
+import os
+import shutil
+import subprocess
+from pathlib import Path
+
+import numpy as np
+import pytest
+from fastapi.testclient import TestClient
+
+from concert_splitter.config import Settings
+from concert_splitter.models import (
+    AudioAssets,
+    Job,
+    JobStatus,
+    Priors,
+    SetlistEntry,
+    SourceKind,
+)
+from concert_splitter.service import prefs
+from concert_splitter.service.api import RerunRequest, Service, rerun_priors
+from concert_splitter.service.store import JobRecord, JobStore
+from concert_splitter.service.watch import move_processed
+from concert_splitter.service.worker import Worker
+from concert_splitter.ui import media
+from tests.service.conftest import FakePipeline, plan_for
+from tests.synth import have_ffmpeg, write_wav
+
+ROOT = Path(__file__).resolve().parents[2]
+needs_ffmpeg = pytest.mark.skipif(not have_ffmpeg(), reason="ffmpeg not installed")
+
+
+def test_plan_editing_js() -> None:
+    """The browser-side edits (drag, split, merge) keep plans contiguous: node's tests."""
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node not installed")
+    proc = subprocess.run([node, "--test", str(ROOT / "tests/ui/plan.test.mjs")],
+                          capture_output=True, text=True, check=False)  # fmt: skip
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+
+
+# --- pages and static files -----------------------------------------------------------
+
+
+def test_pages_and_scripts_are_served(client: TestClient) -> None:
+    page = client.get("/")
+    assert page.status_code == 200 and "text/html" in page.headers["content-type"]
+    assert "/static/list.js" in page.text
+    review = client.get("/review/anything")
+    assert review.status_code == 200 and "/static/review.js" in review.text
+    for name in ("plan.js", "review.js", "list.js", "api.js", "style.css"):
+        assert client.get(f"/static/{name}").status_code == 200, name
+    script = (ROOT / "concert_splitter/ui/static/review.js").read_text()
+    for imported in ("./vendor/wavesurfer-7.12.12/wavesurfer.esm.js",
+                     "./vendor/wavesurfer-7.12.12/regions.esm.js"):  # fmt: skip
+        assert imported in script
+        assert client.get(f"/static/{imported.removeprefix('./')}").status_code == 200
+    assert client.get("/static/../service/api.py").status_code == 404
+
+
+# --- peaks and preview ----------------------------------------------------------------
+
+
+def _analyzed(store: JobStore, settings: Settings, seconds: float = 3.0) -> JobRecord:
+    """A job waiting for review, with a real analysis WAV in its work folder."""
+    job = Job(source="/input/show.flac", kind=SourceKind.audio_file,
+              status=JobStatus.awaiting_review)  # fmt: skip
+    folder = settings.work_dir / job.id
+    folder.mkdir(parents=True)
+    t = np.arange(int(22050 * seconds)) / 22050
+    wav = write_wav(folder / "analysis.wav", 0.5 * np.sin(2 * np.pi * 440 * t) * (t < 1))
+    assets = AudioAssets(analysis_wav=wav, source_audio=wav, source_codec="pcm_s16le",
+                         duration_s=seconds)  # fmt: skip
+    return store.add(JobRecord(job=job, assets=assets, plan=plan_for(job)))
+
+
+def test_peaks_are_max_per_bucket(tmp_path: Path) -> None:
+    x = np.zeros(22050 * 2)
+    x[100] = 0.5  # first bucket
+    x[22050 + 5] = -1.0  # bucket 20 (of 20 per second)
+    peaks, duration = media.compute_peaks(write_wav(tmp_path / "a.wav", x))
+    assert duration == 2.0 and len(peaks) == 2 * media.PEAKS_PER_S + 1  # 1102-sample buckets
+    assert peaks[0] == 50 and peaks[20] == 100 and sum(peaks) == 150
+
+
+def test_peaks_endpoint_gzips_and_caches(client: TestClient, store: JobStore,
+                                         settings: Settings) -> None:  # fmt: skip
+    record = _analyzed(store, settings)
+    r = client.get(f"/jobs/{record.id}/peaks")  # httpx accepts gzip and decodes it
+    assert r.status_code == 200 and r.headers["content-encoding"] == "gzip"
+    data = r.json()
+    assert data["duration"] == 3.0 and data["scale"] == 100
+    assert len(data["peaks"]) == 61 and max(data["peaks"][:20]) == 50 and data["peaks"][-1] == 0
+    cached = settings.work_dir / record.id / media.PEAKS_FILE
+    assert json.loads(gzip.decompress(cached.read_bytes())) == data
+    plain = client.get(f"/jobs/{record.id}/peaks", headers={"Accept-Encoding": "identity"})
+    assert "content-encoding" not in plain.headers and plain.json() == data
+
+
+@needs_ffmpeg
+def test_preview_is_a_seekable_mp3_made_once(client: TestClient, store: JobStore,
+                                             settings: Settings) -> None:  # fmt: skip
+    record = _analyzed(store, settings)
+    r = client.get(f"/jobs/{record.id}/preview.mp3")
+    assert r.status_code == 200 and r.headers["content-type"] == "audio/mpeg"
+    assert r.headers["accept-ranges"] == "bytes" and len(r.content) > 1000
+    part = client.get(f"/jobs/{record.id}/preview.mp3", headers={"Range": "bytes=100-199"})
+    assert part.status_code == 206 and part.content == r.content[100:200]
+    preview = settings.work_dir / record.id / media.PREVIEW_FILE
+    stamp = preview.stat().st_mtime_ns
+    client.get(f"/jobs/{record.id}/preview.mp3")
+    assert preview.stat().st_mtime_ns == stamp  # not encoded again
+
+
+def test_media_needs_an_analyzed_job(client: TestClient, store: JobStore) -> None:
+    assert client.get("/jobs/nope/peaks").status_code == 404
+    queued = store.add(JobRecord(job=Job(source="/input/x.flac", kind=SourceKind.audio_file)))
+    assert client.get(f"/jobs/{queued.id}/peaks").status_code == 409
+    assert client.get(f"/jobs/{queued.id}/preview.mp3").status_code == 409
+
+
+@needs_ffmpeg
+def test_the_worker_prepares_the_review_media(client: TestClient, settings: Settings) -> None:
+    write_wav(settings.input_dir / "show.wav", np.zeros(22050))
+    job_id = client.post("/jobs", json={"source": "show.wav"}).json()["id"]
+    assert client.service.worker.run_once()  # type: ignore[attr-defined]
+    folder = settings.work_dir / job_id
+    assert (folder / media.PEAKS_FILE).is_file() and (folder / media.PREVIEW_FILE).is_file()
+    assert not list(settings.input_dir.glob("*.mp3"))  # nothing written next to the input
+
+
+# --- re-run with these priors ---------------------------------------------------------
+
+BASE = Priors(
+    artist="Band", venue="Old Venue", source="chapters", complete_timestamps=True,
+    entries=[
+        SetlistEntry(position=1, title="One", known_start_s=0.0, expected_duration_s=200,
+                     mbid="m1"),
+        SetlistEntry(position=2, title="Two", known_start_s=200.0),
+        SetlistEntry(position=3, title="Three", known_start_s=400.0),
+    ],
+)  # fmt: skip
+
+
+def test_rerun_priors_keep_the_setlist_when_titles_are_unchanged() -> None:
+    req = RerunRequest(artist="New", date=dt.date(2024, 5, 17), titles=["One", "Two", "Three"])
+    same = rerun_priors(BASE, req)
+    assert same.entries == BASE.entries and same.complete_timestamps
+    assert (same.artist, same.date, same.venue) == ("New", dt.date(2024, 5, 17), None)
+
+
+def test_rerun_priors_rebuild_the_setlist_from_edited_titles() -> None:
+    p = rerun_priors(BASE, RerunRequest(titles=["two", " New Song ", "One", ""]))
+    assert [(e.position, e.title) for e in p.entries] == [(1, "two"), (2, "New Song"), (3, "One")]
+    assert p.entries[0].known_start_s == 200.0  # matched case-insensitively
+    assert p.entries[1].known_start_s is None and p.entries[1].mbid is None
+    assert p.entries[2].mbid == "m1" and p.entries[2].expected_duration_s == 200
+    assert not p.complete_timestamps  # a title without a known start
+    assert p.source == "chapters"
+
+
+def _record_analyze_calls(fake: FakePipeline, monkeypatch) -> list:
+    """(job.overrides, priors) of each analyze call."""
+    from concert_splitter import pipeline
+
+    seen = []
+
+    def analyze(job, s, priors=None):
+        seen.append((job.overrides, priors))
+        return fake.analyze(job, s, priors)
+
+    monkeypatch.setattr(pipeline, "analyze", analyze)
+    return seen
+
+
+def test_rerun_with_edited_titles_uses_them_as_the_priors(
+    client: TestClient, store: JobStore, fake: FakePipeline, monkeypatch
+) -> None:
+    seen = _record_analyze_calls(fake, monkeypatch)
+    record = _analyzed(store, client.service.settings)  # type: ignore[attr-defined]
+    r = client.post(f"/jobs/{record.id}/rerun",
+                    json={"artist": "Edited", "titles": ["A", "Track 02"]})  # fmt: skip
+    assert r.status_code == 202 and r.json()["status"] == "queued"
+    queued = store.get(record.id)
+    assert queued.priors.artist == "Edited" and queued.job.overrides.artist == "Edited"
+    assert [e.title for e in queued.priors.entries] == ["A", "Track 02"]
+
+    assert client.service.worker.run_once()  # type: ignore[attr-defined]
+    done = client.get(f"/jobs/{record.id}").json()
+    assert done["status"] == "awaiting_review" and done["plan"]["priors"]["artist"] == "Edited"
+    assert [e.title for e in seen[-1][1].entries] == ["A", "Track 02"]
+    assert store.get(record.id).priors is None  # used up
+    assert ("ingest", JobStatus.ingesting) in fake.seen
+
+
+def test_rerun_without_titles_builds_the_priors_again_from_the_album_fields(
+    client: TestClient, store: JobStore, fake: FakePipeline, monkeypatch
+) -> None:
+    seen = _record_analyze_calls(fake, monkeypatch)
+    record = _analyzed(store, client.service.settings)  # type: ignore[attr-defined]
+    r = client.post(f"/jobs/{record.id}/rerun", json={"artist": "Fixed", "date": "2024-05-17"})
+    assert r.status_code == 202
+    assert client.service.worker.run_once()  # type: ignore[attr-defined]
+    overrides, priors = seen[-1]
+    assert priors is None  # the priors stage runs (setlist.fm with the fixed artist)
+    assert (overrides.artist, overrides.date) == ("Fixed", dt.date(2024, 5, 17))
+
+
+def test_rerun_is_refused_while_running(client: TestClient, store: JobStore) -> None:
+    record = _analyzed(store, client.service.settings)  # type: ignore[attr-defined]
+    store.update(record.id, JobStatus.exporting)
+    assert client.post(f"/jobs/{record.id}/rerun", json={}).status_code == 409
+    assert client.post("/jobs/nope/rerun", json={}).status_code == 404
+
+
+def test_a_rerun_job_from_the_watch_folder_stays_in_done(settings: Settings,
+                                                         store: JobStore) -> None:  # fmt: skip
+    done_dir = settings.input_dir / ".done"
+    done_dir.mkdir()
+    src = write_wav(done_dir / "show.wav", np.zeros(100))
+    job = Job(source=str(src), kind=SourceKind.audio_file, status=JobStatus.done)
+    record = store.add(JobRecord(job=job, watch_path=str(src)))
+    assert move_processed(record, store, settings, ok=True) is None
+    assert [p.name for p in done_dir.iterdir()] == ["show.wav"]  # no "show (2).wav"
+
+
+@needs_ffmpeg
+def test_moving_a_processed_file_keeps_the_ingest_reusable(settings: Settings,
+                                                           store: JobStore) -> None:  # fmt: skip
+    from concert_splitter.ingest import ingest
+
+    src = write_wav(settings.input_dir / "show.wav", np.zeros(22050))
+    job = Job(source=str(src), kind=SourceKind.audio_file)
+    assets = ingest(job, settings)
+    record = store.add(JobRecord(job=job, assets=assets, watch_path=str(src)))
+    moved = move_processed(record, store, settings, ok=True)
+    again = ingest(store.get(record.id).job, settings)
+    assert again.source_audio == moved
+    assert again.analysis_wav.stat().st_mtime_ns == assets.analysis_wav.stat().st_mtime_ns
+
+
+# --- the auto-export setting ----------------------------------------------------------
+
+
+def test_threshold_setting_is_saved_and_used_by_the_worker(client: TestClient,
+                                                           settings: Settings) -> None:  # fmt: skip
+    assert client.get("/settings").json() == {"auto_export_min_confidence": None}
+    r = client.put("/settings", json={"auto_export_min_confidence": 0.85})
+    assert r.status_code == 200 and r.json()["auto_export_min_confidence"] == 0.85
+    assert client.service.worker.settings.auto_export_min_confidence == 0.85  # type: ignore[attr-defined]
+    saved = json.loads(prefs.prefs_path(settings).read_text())
+    assert saved == {"auto_export_min_confidence": 0.85}
+    assert client.put("/settings", json={"auto_export_min_confidence": 1.5}).status_code == 422
+
+    restarted = Settings(**{k: getattr(settings, k) for k in
+                            ("input_dir", "output_dir", "config_dir", "work_dir")})  # fmt: skip
+    assert restarted.auto_export_min_confidence is None
+    Service(restarted, client.service.store)  # type: ignore[attr-defined]
+    assert restarted.auto_export_min_confidence == 0.85  # the saved value wins
+
+    client.put("/settings", json={"auto_export_min_confidence": None})
+    assert client.service.worker.settings.auto_export_min_confidence is None  # type: ignore[attr-defined]
+
+
+def test_unreadable_settings_file_is_ignored(settings: Settings) -> None:
+    prefs.prefs_path(settings).write_text('{"auto_export_min_confidence": "lots"}')
+    assert prefs.apply_saved(settings).auto_export_min_confidence is None
+
+
+# --- acceptance: an edited plan round-trips and the export reflects it ----------------
+
+
+@pytest.mark.slow
+@needs_ffmpeg
+def test_edited_plan_round_trips_into_the_export(client: TestClient, settings: Settings,
+                                                 store: JobStore, monkeypatch) -> None:  # fmt: skip
+    from concert_splitter import pipeline
+    from concert_splitter.export import export as real_export
+    from tests.export.test_export import assets_for, probe_json, source
+
+    monkeypatch.setattr(pipeline, "export", lambda plan, assets, s, replace=None:
+                        real_export(plan, assets, s, replace=replace))  # fmt: skip
+    src = source(settings.input_dir, "show.flac", "-c:a", "flac")
+    assets = assets_for(src)
+    job = Job(source=str(src), kind=SourceKind.audio_file, status=JobStatus.awaiting_review)
+    record = store.add(JobRecord(job=job, assets=assets, plan=plan_for(job)))
+    plan = client.get(f"/jobs/{record.id}").json()["plan"]
+
+    # what the review page sends: plan_for has cuts at 40 s of a 30 s file; rebuild it
+    # as three songs, then move a cut, rename, merge and fill in the album
+    d = assets.duration_s
+    plan["segments"] = [
+        {"index": 0, "start_s": 0.0, "end_s": 10.0, "kind": "song", "title": "A",
+         "confidence": 0.9, "reasons": []},
+        {"index": 1, "start_s": 10.0, "end_s": 12.5, "kind": "banter", "title": "Talk",
+         "confidence": 0.9, "reasons": []},
+        {"index": 2, "start_s": 12.5, "end_s": d, "kind": "song", "title": "Track 03",
+         "confidence": 0.45, "reasons": ["unlabeled"]},
+    ]  # fmt: skip
+    plan["boundaries"] = [
+        {"time_s": 10.0, "confidence": 1, "reasons": ["set by hand"]},
+        {"time_s": 12.5, "confidence": 1, "reasons": ["set by hand"]},
+    ]
+    plan["priors"].update(artist="Edited Band", date="2024-05-17", venue="The Hall")
+    r = client.post(f"/jobs/{record.id}/plan", json=plan)
+    assert r.status_code == 200, r.text
+    assert client.get(f"/jobs/{record.id}").json()["plan"] == r.json()["plan"]  # round trip
+
+    assert client.post(f"/jobs/{record.id}/export").status_code == 202
+    assert client.service.worker.run_once()  # type: ignore[attr-defined]
+    done = client.get(f"/jobs/{record.id}").json()
+    assert done["status"] == "done", done["error"]
+    album = settings.output_dir / "Edited Band" / "2024-05-17 - The Hall"
+    assert done["album_dir"] == str(album)
+    names = sorted(p.name for p in album.glob("*.flac"))
+    assert names == ["01 - A.flac", "02 - Talk.flac", "03 - Track 03.flac"]
+    lengths = [float(probe_json(album / n, "format=duration")["format"]["duration"])
+               for n in names]  # fmt: skip
+    assert lengths == pytest.approx([10.0, 2.5, d - 12.5], abs=0.01)
+
+    # a second edit and export replaces this album instead of adding " (2)"
+    edited = done["plan"]
+    edited["segments"][0]["title"] = "A (fixed)"
+    assert client.post(f"/jobs/{record.id}/plan", json=edited).status_code == 200
+    assert client.post(f"/jobs/{record.id}/export").status_code == 202
+    assert client.service.worker.run_once()  # type: ignore[attr-defined]
+    assert [p.name for p in album.parent.iterdir()] == [album.name]
+    assert (album / "01 - A (fixed).flac").is_file() and not (album / "01 - A.flac").exists()
+
+
+def test_invalid_edited_plans_are_rejected(client: TestClient, store: JobStore,
+                                           settings: Settings) -> None:  # fmt: skip
+    record = _analyzed(store, settings, seconds=100.0)
+    plan = client.get(f"/jobs/{record.id}").json()["plan"]
+    gap = json.loads(json.dumps(plan))
+    gap["segments"][1]["start_s"] = 41.0
+    assert client.post(f"/jobs/{record.id}/plan", json=gap).status_code == 422
+    short = json.loads(json.dumps(plan))
+    short["segments"][-1]["end_s"] = 80.0
+    assert client.post(f"/jobs/{record.id}/plan", json=short).status_code == 422
+
+
+@pytest.mark.slow
+@needs_ffmpeg
+def test_reexport_after_the_old_album_was_deleted_uses_the_plain_name(tmp_path: Path) -> None:
+    from concert_splitter.export import export
+    from tests.export.test_export import assets_for, plan_for, source
+
+    src = source(tmp_path, "show.flac", "-c:a", "flac", seconds=10.0)
+    a = assets_for(src)
+    lib = Settings(output_dir=tmp_path / "lib")
+    plan = plan_for(a.duration_s, [5.0], ["One", "Two"])
+    album = export(plan, a, lib)[0].parent
+    gone = album.with_name(f"{album.name} (2)")  # last export was a copy, deleted by hand
+    shutil.rmtree(album)
+    assert export(plan, a, lib, replace=gone)[0].parent == album  # not "(2)" again
+
+
+def test_reexport_only_replaces_this_jobs_album(tmp_path: Path) -> None:
+    from concert_splitter.export import _same_album
+
+    target = tmp_path / "Band" / "2024-05-17 - Hall"
+    assert _same_album(target, target)
+    assert _same_album(target.with_name("2024-05-17 - Hall (2)"), target)
+    assert not _same_album(target.with_name("2024-05-17 - Hall (live)"), target)
+    assert not _same_album(tmp_path / "Other" / target.name, target)
+
+
+def test_worker_passes_the_previous_album(store: JobStore, settings: Settings,
+                                          fake: FakePipeline) -> None:  # fmt: skip
+    record = _analyzed(store, settings)
+    store.update(record.id, export_requested=True)
+    worker = Worker(store, settings)
+    assert worker.run_once()
+    first = store.get(record.id)
+    assert fake.exports[-1][1] is None and first.album_dir is not None
+    store.update(record.id, JobStatus.awaiting_review, export_requested=True)
+    assert worker.run_once()
+    assert fake.exports[-1][1] == Path(first.album_dir)
+
+
+def test_review_media_is_remade_after_a_new_ingest(store: JobStore, settings: Settings) -> None:
+    record = _analyzed(store, settings)
+    folder = settings.work_dir / record.id
+    before = json.loads(gzip.decompress(media.peaks_gz(record.assets, folder)))
+    wav = write_wav(record.assets.analysis_wav, np.zeros(22050 * 3))  # a new ingest
+    later = (folder / media.PEAKS_FILE).stat().st_mtime_ns + 1_000_000
+    os.utime(wav, ns=(later, later))
+    after = json.loads(gzip.decompress(media.peaks_gz(record.assets, folder)))
+    assert max(before["peaks"]) == 50 and max(after["peaks"]) == 0
+
+
+def test_rerun_goes_back_to_review_for_an_auto_job(client: TestClient, store: JobStore) -> None:
+    record = _analyzed(store, client.service.settings)  # type: ignore[attr-defined]
+    store.update(record.id, auto_export=True)
+    client.post(f"/jobs/{record.id}/rerun", json={})
+    assert not store.get(record.id).auto_export
+    assert client.service.worker.run_once()  # type: ignore[attr-defined]
+    assert store.get(record.id).status is JobStatus.awaiting_review

@@ -6,6 +6,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from fastapi.testclient import TestClient
 
 from concert_splitter import pipeline
 from concert_splitter.config import Settings
@@ -18,6 +19,8 @@ from concert_splitter.models import (
     Segment,
     SplitPlan,
 )
+from concert_splitter.service import joblog
+from concert_splitter.service.api import Service, create_app
 from concert_splitter.service.store import JobStore
 from tests.synth import write_wav
 
@@ -65,6 +68,7 @@ class FakePipeline:
     confidence: float = 0.9
     fail_in: str | None = None  # "ingest" | "analyze" | "export"
     seen: list[tuple[str, JobStatus]] = field(default_factory=list)
+    exports: list[tuple[SplitPlan, Path | None]] = field(default_factory=list)
 
     def _check(self, stage: str, job_id: str) -> None:
         record = self.store.get(job_id)
@@ -86,9 +90,12 @@ class FakePipeline:
             plan = plan.model_copy(update={"priors": priors})
         return plan, self.ingest(job, settings)
 
-    def export(self, plan: SplitPlan, assets: AudioAssets, settings: Settings) -> list[Path]:
+    def export(self, plan: SplitPlan, assets: AudioAssets, settings: Settings,
+               replace: Path | None = None) -> list[Path]:  # fmt: skip
         self._check("export", plan.job_id)
-        return [settings.output_dir / f"{s.index + 1:02d} - {s.title}.flac" for s in plan.segments]
+        self.exports.append((plan, replace))
+        folder = replace or settings.output_dir / "The Band" / "album"
+        return [folder / f"{s.index + 1:02d} - {s.title}.flac" for s in plan.segments]
 
 
 @pytest.fixture
@@ -98,3 +105,13 @@ def fake(store: JobStore, monkeypatch: pytest.MonkeyPatch) -> FakePipeline:
     monkeypatch.setattr(pipeline, "analyze", f.analyze)
     monkeypatch.setattr(pipeline, "export", f.export)
     return f
+
+
+@pytest.fixture
+def client(settings: Settings, store: JobStore, fake: FakePipeline) -> Iterator[TestClient]:
+    """The API with its worker stopped: tests call ``client.service.worker.run_once()``."""
+    service = Service(settings, store)
+    joblog.install(settings.config_dir)
+    with TestClient(create_app(settings, service, background=False)) as c:
+        c.service = service  # type: ignore[attr-defined]
+        yield c

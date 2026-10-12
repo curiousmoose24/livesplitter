@@ -54,7 +54,18 @@ def test_split_auto_exports(env: Settings, fake: FakePipeline, monkeypatch,
     out = tmp_path / "lib"
     r = runner.invoke(app, ["split", str(src), "--auto", "--out", str(out)])
     assert r.exit_code == 0, r.output
-    assert str(out / "01 - One.flac") in r.output  # exported into --out
+    assert str(out / "The Band" / "album" / "01 - One.flac") in r.output  # into --out
+
+
+def test_split_uses_the_threshold_saved_in_the_ui(env: Settings, fake: FakePipeline,
+                                                  monkeypatch) -> None:  # fmt: skip
+    from concert_splitter.service import prefs
+
+    monkeypatch.setattr(fake, "_check", lambda *_a: None)
+    prefs.save(env, prefs.Prefs(auto_export_min_confidence=0.5))  # FakePipeline: 0.9
+    r = runner.invoke(app, ["split", str(media(env.input_dir))])
+    assert r.exit_code == 0, r.output
+    assert "01 - One.flac" in r.output and "Not exported" not in r.output
 
 
 def test_split_rejects_a_bad_date(env: Settings) -> None:

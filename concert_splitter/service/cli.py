@@ -24,6 +24,7 @@ from concert_splitter.models import (
     Segment,
     SplitPlan,
 )
+from concert_splitter.service import prefs
 from concert_splitter.service.store import JobStore
 from concert_splitter.service.watch import DONE_DIR, FAILED_DIR
 from concert_splitter.service.worker import confident_enough
@@ -33,7 +34,7 @@ log = logging.getLogger(__name__)
 
 
 def _settings(out: Path | None = None) -> Settings:
-    settings = Settings()
+    settings = prefs.apply_saved(Settings())  # the UI's auto-export threshold applies here too
     return settings.model_copy(update={"output_dir": out}) if out else settings
 
 

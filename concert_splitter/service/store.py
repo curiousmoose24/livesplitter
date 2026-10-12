@@ -65,6 +65,7 @@ class JobRecord(BaseModel):
     export_requested: bool = False
     watch_path: str | None = None  # the input file, when the job came from the watch folder
     tracks: list[str] = Field(default_factory=list)
+    album_dir: str | None = None  # where this job was last exported (kept across re-runs)
 
     @property
     def id(self) -> str:
@@ -175,11 +176,24 @@ class JobStore:
         ``require`` is checked against the current record inside the same transaction
         (no check-then-write race with the worker): a message means ``Conflict``.
         """
+        return self.modify(job_id, lambda r: self._changed(r, status, changes), require)
+
+    def modify(
+        self,
+        job_id: str,
+        edit: Callable[[JobRecord], JobRecord],
+        require: Requirement | None = None,
+    ) -> JobRecord:
+        """Atomically replace a record with ``edit(current record)``.
+
+        For changes derived from the record itself (e.g. a new ``job`` copy): a copy
+        made outside the transaction could undo someone else's write in between.
+        """
         with self._tx() as db:
             record = self._read(db, job_id)
             if require is not None and (problem := require(record)):
                 raise Conflict(problem)
-            record = self._apply(record, status, changes)
+            record = self._stamped(edit(record))
             self._write(db, record)
         return record
 
@@ -197,9 +211,10 @@ class JobStore:
                 return None
             record = JobRecord.model_validate_json(row[0])
             if record.export_requested:
-                record = self._apply(record, JobStatus.exporting, {"export_requested": False})
+                record = self._changed(record, JobStatus.exporting, {"export_requested": False})
             else:
-                record = self._apply(record, JobStatus.ingesting, {"error": None})
+                record = self._changed(record, JobStatus.ingesting, {"error": None})
+            record = self._stamped(record)
             self._write(db, record)
         return record
 
@@ -219,11 +234,15 @@ class JobStore:
         return JobRecord.model_validate_json(row[0])
 
     @staticmethod
-    def _apply(record: JobRecord, status: JobStatus | None, changes: dict[str, Any]) -> JobRecord:
+    def _changed(record: JobRecord, status: JobStatus | None, changes: dict[str, Any]) -> JobRecord:
         if status is not None:
             changes = {**changes, "job": record.job.model_copy(update={"status": status})}
-        record = record.model_copy(update={**changes, "updated_at": _now()})
-        return JobRecord.model_validate(record.model_dump())  # re-validate the update
+        return record.model_copy(update=changes)
+
+    @staticmethod
+    def _stamped(record: JobRecord) -> JobRecord:
+        """Re-validated (``model_copy`` doesn't) and with a new ``updated_at``."""
+        return JobRecord.model_validate({**record.model_dump(), "updated_at": _now()})
 
     @staticmethod
     def _write(db: sqlite3.Connection, record: JobRecord) -> None:

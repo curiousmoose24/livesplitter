@@ -39,11 +39,30 @@ with a log per job in `config_dir/logs/`.
 
 API: `POST /jobs {"source", "overrides"?, "auto_export"?}`, `GET /jobs`,
 `GET /jobs/{id}` (with the plan), `POST /jobs/{id}/plan`, `POST /jobs/{id}/export`,
-`DELETE /jobs/{id}`, `GET /jobs/{id}/log`, `GET /health`. Local sources must be inside
-`input_dir`.
+`POST /jobs/{id}/rerun`, `DELETE /jobs/{id}`, `GET /jobs/{id}/log`, `GET /health`,
+`GET`/`PUT /settings`. Local sources must be inside `input_dir`.
 
-**The API has no authentication.** Keep it on the LAN or tailnet, behind the reverse
-proxy (and its SSO if it is ever exposed); never publish port 8765 directly.
+### Review UI
+
+Open `http://<host>:8765/`: the job list, and a review page per job. On the review page:
+
+- drag a region edge to move a cut (its neighbour follows), or nudge it by ±0.1/±1 s;
+- <kbd>space</kbd> play/pause, <kbd>[</kbd> <kbd>]</kbd> previous/next cut, <kbd>c</kbd>
+  play 5 s either side of the nearest cut, <kbd>s</kbd> split at the playhead,
+  <kbd>Ctrl+Z</kbd> undo;
+- edit titles, song/banter, and artist/date/venue/city; hover a cut for its reasons;
+- **Save**, **Export** (a re-export replaces the job's album), or **Re-run with these
+  priors**. With unchanged titles a re-run looks the setlist up again using the album
+  fields; with edited titles, those songs are the setlist.
+
+Colours: green ≥ 0.8, amber 0.5–0.8, red < 0.5 confidence. The waveform plays a small
+mono preview made once per job in the work folder. The auto-export threshold set on the
+list page is saved in `config_dir/settings.json` and wins over
+`CS_AUTO_EXPORT_MIN_CONFIDENCE`; delete the file to go back to the environment.
+
+**The API and UI have no authentication.** Keep them on the LAN or tailnet, behind the
+reverse proxy, and never publish port 8765 directly. If they must be reachable from
+outside, put them behind the proxy's SSO (e.g. Authelia or Authentik forward auth).
 
 ## Output and beets
 

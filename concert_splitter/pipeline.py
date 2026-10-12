@@ -52,7 +52,12 @@ def run(job: Job, settings: Settings | None = None, priors: Priors | None = None
     return analyze(job, settings, priors)[0]
 
 
-def export(plan: SplitPlan, assets: AudioAssets, settings: Settings | None = None) -> list[Path]:
+def export(
+    plan: SplitPlan,
+    assets: AudioAssets,
+    settings: Settings | None = None,
+    replace: Path | None = None,
+) -> list[Path]:
     settings = settings or Settings()
     with stage_timer(log, "export", job_id=plan.job_id):
-        return export_plan(plan, assets, settings)
+        return export_plan(plan, assets, settings, replace=replace)

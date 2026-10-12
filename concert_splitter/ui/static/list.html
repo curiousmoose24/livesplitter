@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Concert Splitter</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <script type="module" src="/static/list.js"></script>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Concert Splitter</h1>
+    <span id="health" class="muted small"></span>
+  </header>
+
+  <section class="panel">
+    <h2>Jobs</h2>
+    <table class="jobs">
+      <thead>
+        <tr>
+          <th>Status</th>
+          <th>Artist</th>
+          <th>Date</th>
+          <th class="num">Tracks</th>
+          <th class="num" title="lowest cut confidence">Min conf.</th>
+          <th class="wide">Source</th>
+          <th class="wide">Updated</th>
+        </tr>
+      </thead>
+      <tbody id="jobs"></tbody>
+    </table>
+    <p id="empty" class="muted" hidden>No jobs yet. Drop a recording into the input folder, or POST /jobs.</p>
+  </section>
+
+  <section class="panel">
+    <h2>Auto-export</h2>
+    <form id="settings" class="settings-row">
+      <label for="threshold">Export without review when every cut is at least</label>
+      <input id="threshold" type="number" min="0" max="1" step="0.05" placeholder="never">
+      <span class="muted small">confident (0–1; blank: always review)</span>
+      <button class="primary" type="submit">Save</button>
+    </form>
+    <p id="settings-message" class="message small"></p>
+  </section>
+</main>
+</body>
+</html>

@@ -136,6 +136,16 @@ def test_flac_tracks_concatenate_to_the_source_exactly(
     assert np.cumsum(lengths)[:-1].tolist() == [round(c * rate) for c in CUTS]
 
 
+def test_a_cut_just_before_a_decoded_frame_boundary_still_encodes(tmp_path: Path) -> None:
+    """A track whose first decoded frame would be 8 samples: FLAC can't open on that."""
+    src = source(tmp_path, "show.flac", "-c:a", "flac", "-frame_size", "4096")
+    a = assets_for(src)
+    cut = (4096 * 50 - 8) / 44100  # 8 samples before a source frame starts
+    tracks = ex.export(plan_for(a.duration_s, [cut, 20.0], TITLES), a, settings(tmp_path))
+    assert b"".join(decode(t) for t in tracks) == decode(src)
+    assert len(decode(tracks[0])) // 8 == 4096 * 50 - 8
+
+
 # --- lossy sources: stream copy ------------------------------------------------------------
 
 

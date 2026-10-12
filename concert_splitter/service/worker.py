@@ -10,6 +10,7 @@ from __future__ import annotations
 import logging
 import threading
 import time
+from pathlib import Path
 
 from concert_splitter import pipeline
 from concert_splitter.config import Settings
@@ -17,6 +18,7 @@ from concert_splitter.models import JobStatus, SplitPlan
 from concert_splitter.service.joblog import job_context
 from concert_splitter.service.store import JobRecord, JobStore
 from concert_splitter.service.watch import move_processed
+from concert_splitter.ui import media
 
 log = logging.getLogger(__name__)
 
@@ -122,6 +124,11 @@ class Worker:
         auto = record.auto_export or confident_enough(
             plan, self.settings.auto_export_min_confidence
         )
+        if not auto:
+            try:  # the review page's audio and waveform, so it opens instantly
+                media.prepare(assets, self.settings.work_dir / record.id)
+            except Exception:  # the page makes them on demand too
+                log.exception("could not prepare the review preview", extra={"job_id": record.id})
         record = self.store.update(
             record.id, JobStatus.awaiting_review, plan=plan, assets=assets, priors=None,
             tracks=[],
@@ -138,7 +145,10 @@ class Worker:
         if record.status is not JobStatus.exporting:  # straight after analysis (auto export)
             record = self.store.update(record.id, JobStatus.exporting)
         assert record.plan is not None and record.assets is not None
-        tracks = pipeline.export(record.plan, record.assets, self.settings)
+        # a re-export after an edit replaces this job's album instead of adding " (2)"
+        previous = Path(record.album_dir) if record.album_dir else None
+        tracks = pipeline.export(record.plan, record.assets, self.settings, replace=previous)
         return self.store.update(
-            record.id, JobStatus.done, tracks=[str(t) for t in tracks], error=None
-        )
+            record.id, JobStatus.done, tracks=[str(t) for t in tracks], error=None,
+            album_dir=str(tracks[0].parent) if tracks else None,
+        )  # fmt: skip

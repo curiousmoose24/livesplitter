@@ -42,7 +42,7 @@ This output may go into a beets-managed library. beets tends to re-match live tr
 
 ## Implementation notes
 - **Cutting:** every mode is a single ffmpeg pass.
-  - Lossless sources go through `asetpts=N/SR/TB` → `asplit` → `atrim` at sample positions → FLAC per track. The tracks concatenate bit-identically to the source and keep its bit depth.
+  - Lossless sources go through `asetpts=N/SR/TB` → `asplit` → `atrim` at sample positions → `asetnsamples` (4096-sample frames; a cut just before a decoded frame boundary would otherwise start a track with a frame of a few samples, which the FLAC encoder refuses) → FLAC per track. The tracks concatenate bit-identically to the source and keep its bit depth.
   - Lossy sources (MP3, AAC→`.m4a`, Opus incl. WebM→`.opus`, Vorbis→`.ogg`) are stream-copied by the segment muxer. Every packet lands in exactly one track.
   - Codecs without a taggable audio container (AC-3, DTS, ... from videos) go to FLAC: 24 bits of their decode.
   - `exact_lossy_cuts` re-encodes the lossy codecs at the source bitrate, and the result is gapless.

@@ -1,0 +1,477 @@
+// Review page: waveform with one region per segment, edits, save / export / re-run.
+
+import WaveSurfer from "./vendor/wavesurfer-7.12.12/wavesurfer.esm.js";
+import RegionsPlugin from "./vendor/wavesurfer-7.12.12/regions.esm.js";
+
+import { busy, el, get, post, statusText } from "./api.js";
+import {
+  MIN_SEGMENT_S,
+  clock,
+  confidenceLevel,
+  cutTimes,
+  isUnlabeled,
+  mergeWithNext,
+  moveCut,
+  segmentAt,
+  setAlbum,
+  setKind,
+  setTitle,
+  setlistTitles,
+  splitAt,
+  validate,
+} from "./plan.js";
+
+const POLL_MS = 2500;
+const CHECK_S = 5; // "check cut" plays this much either side
+const COLORS = {
+  high: "rgba(46, 158, 91, 0.22)",
+  mid: "rgba(217, 154, 30, 0.28)",
+  low: "rgba(214, 69, 69, 0.28)",
+};
+const ALBUM_FIELDS = ["artist", "date", "venue", "city"];
+
+const jobId = decodeURIComponent(location.pathname.split("/").filter(Boolean).pop());
+const $ = (id) => document.getElementById(id);
+
+let job = null; // the API's JobDetail
+let plan = null; // the plan being edited
+let savedJson = null; // the plan as last saved / loaded, to know if there are edits
+let loadedTitles = null; // song titles as loaded: a re-run sends titles only if edited
+let history = []; // undo stack of earlier plans
+let dragBase = null; // the plan when the current drag started (one undo step per drag)
+let ws = null;
+let regions = null;
+let duration = 0;
+let polling = false;
+let currentRow = -1; // the highlighted segment (timeupdate fires every frame)
+
+// --- messages and state -------------------------------------------------------------
+
+function say(text, error = false) {
+  $("message").textContent = text;
+  $("message").className = `message small${error ? " error" : ""}`;
+}
+
+const isDirty = () => plan !== null && JSON.stringify(plan) !== savedJson;
+
+function updateDirty() {
+  $("dirty").textContent = isDirty() ? "unsaved changes" : "";
+  $("undo").disabled = history.length === 0;
+}
+
+function showJob() {
+  const p = job.plan?.priors;
+  const title = [p?.artist, p?.date].filter(Boolean).join(" – ") || "Review";
+  $("heading").textContent = title;
+  document.title = `${title} – Concert Splitter`;
+  $("status").textContent = statusText(job);
+  $("status").className = `chip status-${job.status}`;
+  $("editor").disabled = busy(job) || plan === null;
+  $("export").disabled = job.plan === null;
+}
+
+function setPlan(newPlan) {
+  plan = newPlan;
+  savedJson = JSON.stringify(plan);
+  loadedTitles = JSON.stringify(setlistTitles(plan));
+  history = [];
+  fillAlbum();
+  render();
+}
+
+// Every edit goes through here: one undo step each.
+function commit(newPlan, { list = true } = {}) {
+  if (!newPlan || newPlan === plan) return false;
+  history.push(plan);
+  plan = newPlan;
+  if (list) render();
+  else {
+    syncRegions();
+    updateDirty();
+  }
+  return true;
+}
+
+function undo() {
+  if (!history.length) return;
+  plan = history.pop();
+  fillAlbum();
+  render();
+}
+
+function render() {
+  syncRegions();
+  renderList();
+  updateDirty();
+}
+
+// --- album fields -------------------------------------------------------------------
+
+function fillAlbum() {
+  for (const k of ALBUM_FIELDS) $(k).value = plan.priors[k] || "";
+}
+
+for (const k of ALBUM_FIELDS) {
+  $(k).addEventListener("change", () => commit(setAlbum(plan, { [k]: $(k).value }), { list: false }));
+}
+
+// --- waveform -----------------------------------------------------------------------
+
+async function initWave() {
+  if (ws) return;
+  const res = await fetch(`/jobs/${jobId}/peaks`);
+  if (!res.ok) throw new Error(`waveform: ${res.status}`);
+  const data = await res.json();
+  duration = job.duration_s || data.duration;
+  const peaks = Float32Array.from(data.peaks, (v) => v / data.scale);
+  const style = getComputedStyle(document.documentElement);
+  regions = RegionsPlugin.create();
+  ws = WaveSurfer.create({
+    container: $("wave"),
+    url: `/jobs/${jobId}/preview.mp3`,
+    peaks: [peaks],
+    duration,
+    height: 110,
+    waveColor: style.getPropertyValue("--wave").trim(),
+    progressColor: style.getPropertyValue("--progress").trim(),
+    cursorColor: style.getPropertyValue("--accent").trim(),
+    cursorWidth: 2,
+    barWidth: 2,
+    barGap: 1,
+    normalize: true,
+    autoCenter: false,
+    plugins: [regions],
+  });
+  await new Promise((resolve, reject) => {
+    ws.once("ready", resolve);
+    ws.once("error", (e) => reject(e instanceof Error ? e : new Error(String(e))));
+  });
+  regions.on("region-update", (r, side) => onDrag(r, side, false));
+  regions.on("region-updated", (r, side) => onDrag(r, side, true));
+  ws.on("timeupdate", onTime);
+  ws.on("play", () => ($("play").textContent = "⏸ Pause"));
+  ws.on("pause", () => ($("play").textContent = "▶ Play"));
+  syncRegions();
+  onTime(0);
+}
+
+function cutTooltip(i) {
+  const b = plan.boundaries[i - 1];
+  return `Cut at ${clock(b.time_s, 1)} · confidence ${b.confidence.toFixed(2)}\n${
+    b.reasons.join("\n") || "no reasons recorded"}`;
+}
+
+// Regions mirror the plan: rebuilt when the count changes, otherwise moved in place.
+function syncRegions() {
+  if (!regions || !plan) return;
+  const segs = plan.segments;
+  let all = regions.getRegions();
+  if (all.length !== segs.length) {
+    regions.clearRegions();
+    segs.forEach((s, i) =>
+      regions.addRegion({
+        id: String(i),
+        start: s.start_s,
+        end: s.end_s,
+        drag: false,
+        resizeStart: i > 0,
+        resizeEnd: i < segs.length - 1,
+        minLength: MIN_SEGMENT_S,
+        color: COLORS[confidenceLevel(s.confidence)],
+        content: String(i + 1),
+      }),
+    );
+    all = regions.getRegions();
+  }
+  all.forEach((r, i) => {
+    const s = segs[i];
+    const color = COLORS[confidenceLevel(s.confidence)];
+    if (r.start !== s.start_s || r.end !== s.end_s || r.color !== color) {
+      r.setOptions({ start: s.start_s, end: s.end_s, color });
+    }
+    const handle = r.element?.querySelector('[part~="region-handle-left"]');
+    if (handle && i > 0) handle.title = cutTooltip(i); // hover a cut: why it is there
+  });
+}
+
+// A dragged edge is a cut: move it in the plan (which moves the neighbour too).
+function onDrag(region, side, done) {
+  if ($("editor").disabled || !plan || (side !== "start" && side !== "end")) {
+    if (done) syncRegions();
+    return;
+  }
+  const i = Number(region.id);
+  if (dragBase === null) dragBase = plan;
+  const cut = side === "start" ? i : i + 1;
+  plan = moveCut(dragBase, cut, side === "start" ? region.start : region.end);
+  syncRegions();
+  if (done) {
+    if (plan !== dragBase) history.push(dragBase);
+    dragBase = null;
+    renderList();
+    updateDirty();
+  }
+}
+
+function onTime(t) {
+  $("time").textContent = `${clock(t, 1)} / ${clock(duration)}`;
+  if (!plan) return;
+  const i = segmentAt(plan, t);
+  if (i === currentRow) return;
+  document.querySelector(`.segment[data-i="${currentRow}"]`)?.classList.remove("current");
+  document.querySelector(`.segment[data-i="${i}"]`)?.classList.add("current");
+  currentRow = i;
+}
+
+// --- transport ----------------------------------------------------------------------
+
+const now = () => (ws ? ws.getCurrentTime() : 0);
+
+function jump(direction) {
+  if (!ws) return;
+  const t = now();
+  const cuts = cutTimes(plan);
+  const target =
+    direction < 0 ? cuts.filter((c) => c < t - 0.25).pop() : cuts.find((c) => c > t + 0.01);
+  if (target !== undefined) ws.setTime(target);
+}
+
+function checkCut(t) {
+  if (!ws) return;
+  const cuts = cutTimes(plan);
+  if (t === undefined) {
+    if (!cuts.length) return;
+    const here = now();
+    t = cuts.reduce((a, b) => (Math.abs(b - here) < Math.abs(a - here) ? b : a));
+  }
+  ws.play(Math.max(0, t - CHECK_S), Math.min(duration, t + CHECK_S));
+}
+
+function split() {
+  if (!commit(splitAt(plan, now()))) {
+    say(`Can't split within ${MIN_SEGMENT_S} s of a cut or the ends.`, true);
+  }
+}
+
+$("play").addEventListener("click", () => ws?.playPause());
+$("prev").addEventListener("click", () => jump(-1));
+$("next").addEventListener("click", () => jump(1));
+$("check").addEventListener("click", () => checkCut());
+$("split").addEventListener("click", split);
+$("undo").addEventListener("click", undo);
+$("zoom").addEventListener("input", (e) => ws?.zoom(Number(e.target.value)));
+
+document.addEventListener("keydown", (e) => {
+  if (e.target.closest("input, select, textarea") || $("editor").disabled) return;
+  if ((e.ctrlKey || e.metaKey) && e.key === "z") {
+    e.preventDefault();
+    undo();
+    return;
+  }
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  const actions = {
+    " ": () => ws?.playPause(),
+    "[": () => jump(-1),
+    "]": () => jump(1),
+    c: () => checkCut(),
+    s: split,
+  };
+  const action = actions[e.key];
+  if (action) {
+    e.preventDefault();
+    action();
+  }
+});
+
+// --- segment list -------------------------------------------------------------------
+
+function cutRow(i) {
+  const b = plan.boundaries[i - 1];
+  const t = b.time_s;
+  const nudge = (d) =>
+    el("button", { type: "button", title: `move the cut ${d > 0 ? "+" : ""}${d} s`,
+                   onclick: () => commit(moveCut(plan, i, t + d)) },
+       `${d > 0 ? "+" : "−"}${Math.abs(d)}`); // prettier-ignore
+  return el(
+    "li",
+    { class: "cut", "data-cut": i },
+    el("span", { class: "when" }, `✂ ${clock(t, 1)}`),
+    el("span", { class: `conf ${confidenceLevel(b.confidence)}` }, b.confidence.toFixed(2)),
+    el("span", { class: "reasons" }, b.reasons.join(" · ")),
+    nudge(-1), nudge(-0.1), nudge(0.1), nudge(1),
+    el("button", { type: "button", title: "play 5 s either side", onclick: () => checkCut(t) },
+       "◀▶ Check"), // prettier-ignore
+  );
+}
+
+function segmentRow(s, i, n) {
+  const level = confidenceLevel(s.confidence);
+  const title = el("input", { value: s.title, "aria-label": `title of track ${i + 1}` });
+  title.addEventListener("change", () => {
+    if (commit(setTitle(plan, i, title.value), { list: false })) updateRow(i);
+  });
+  const kind = el(
+    "select",
+    { class: "kind", "aria-label": `kind of track ${i + 1}` },
+    el("option", { value: "song", selected: s.kind === "song" }, "song"),
+    el("option", { value: "banter", selected: s.kind === "banter" }, "banter"),
+  );
+  // a kind change renumbers the "Track NN" songs after it: rebuild the list
+  kind.addEventListener("change", () => commit(setKind(plan, i, kind.value)));
+  return el(
+    "li",
+    { class: "segment", "data-i": i },
+    el("span", { class: `bar ${level}`, title: `confidence ${s.confidence.toFixed(2)}` }),
+    el("span", { class: "no" }, String(i + 1)),
+    el(
+      "div",
+      { class: "title-cell" },
+      title,
+      el(
+        "div",
+        { class: "meta" },
+        el("span", {}, `${clock(s.start_s)}–${clock(s.end_s)} (${clock(s.end_s - s.start_s)})`),
+        isUnlabeled(s) && el("span", { class: "chip unlabeled" }, "Unlabeled"),
+      ),
+    ),
+    kind,
+    el(
+      "div",
+      { class: "tools" },
+      el("button", { type: "button", title: "play from the start", onclick: () => ws?.play(s.start_s) }, "▶"),
+      i < n - 1 &&
+        el("button", { type: "button", title: "merge with the next track",
+                       onclick: () => commit(mergeWithNext(plan, i)) }, "Merge ↓"), // prettier-ignore
+    ),
+  );
+}
+
+// After a title edit: update the row's chip and colour without rebuilding the list
+// (rebuilding would steal focus from the next field).
+function updateRow(i) {
+  const row = document.querySelector(`.segment[data-i="${i}"]`);
+  const s = plan.segments[i];
+  row.querySelector(".chip.unlabeled")?.remove();
+  row.querySelector(".bar").className = `bar ${confidenceLevel(s.confidence)}`;
+}
+
+function renderList() {
+  const n = plan.segments.length;
+  const items = [];
+  plan.segments.forEach((s, i) => {
+    if (i > 0) items.push(cutRow(i));
+    items.push(segmentRow(s, i, n));
+  });
+  $("segments").replaceChildren(...items);
+  currentRow = -1; // new rows: highlight again
+  onTime(now());
+}
+
+// --- save / export / re-run ---------------------------------------------------------
+
+async function save() {
+  const problems = validate(plan, duration);
+  if (problems.length) {
+    say(problems.join("; "), true);
+    return false;
+  }
+  try {
+    job = await post(`/jobs/${jobId}/plan`, plan);
+  } catch (e) {
+    say(`Not saved: ${e.message}`, true);
+    return false;
+  }
+  savedJson = JSON.stringify(plan);
+  showJob();
+  updateDirty();
+  say("Saved.");
+  return true;
+}
+
+async function exportJob() {
+  if (isDirty() && !(await save())) return;
+  try {
+    job = await post(`/jobs/${jobId}/export`);
+  } catch (e) {
+    say(`Not exported: ${e.message}`, true);
+    return;
+  }
+  say("Export queued…");
+  showJob();
+  poll();
+}
+
+async function rerun() {
+  const titles = setlistTitles(plan);
+  const edited = JSON.stringify(titles) !== loadedTitles;
+  const ok = confirm(
+    (edited
+      ? `Analyze again for these ${titles.length} songs, with these album fields?`
+      : "Analyze again with these album fields? The setlist is looked up again.") +
+      " The new plan replaces this one, including any moved cuts.",
+  );
+  if (!ok) return;
+  const body = Object.fromEntries(ALBUM_FIELDS.map((k) => [k, plan.priors[k] || null]));
+  body.titles = edited ? titles : null;
+  try {
+    job = await post(`/jobs/${jobId}/rerun`, body);
+  } catch (e) {
+    say(`Not re-run: ${e.message}`, true);
+    return;
+  }
+  say("Re-running the analysis…");
+  showJob();
+  poll();
+}
+
+$("save").addEventListener("click", save);
+$("export").addEventListener("click", exportJob);
+$("rerun").addEventListener("click", rerun);
+
+window.addEventListener("beforeunload", (e) => {
+  if (isDirty()) e.preventDefault();
+});
+
+// --- loading and polling ------------------------------------------------------------
+
+async function refresh() {
+  const before = job;
+  job = await get(`/jobs/${jobId}`);
+  const finished = before !== null && busy(before) && !busy(job);
+  const reanalyzed = finished && job.status === "awaiting_review"; // a re-run's new plan
+  if (job.plan && (plan === null || reanalyzed)) setPlan(job.plan);
+  showJob();
+  if (finished || before === null) {
+    if (job.status === "failed") say(`Failed: ${job.error}`, true);
+    else if (job.status === "done" && job.album_dir) {
+      say(`Exported ${job.tracks.length} tracks to ${job.album_dir}.`);
+    } else if (reanalyzed) say("New plan ready.");
+  }
+  if (plan && !ws && !busy(job)) {
+    initWave().catch((e) => say(`Waveform unavailable: ${e.message}`, true));
+  }
+}
+
+async function poll() {
+  if (polling) return;
+  polling = true;
+  try {
+    while (busy(job)) {
+      await new Promise((r) => setTimeout(r, POLL_MS));
+      await refresh();
+    }
+  } catch (e) {
+    say(e.message, true);
+  } finally {
+    polling = false;
+  }
+}
+
+refresh()
+  .then(() => {
+    if (busy(job)) {
+      say(`Working (${statusText(job)})…`);
+      poll();
+    } else if (!job.plan) say("No plan yet.");
+  })
+  .catch((e) => say(`Could not load the job: ${e.message}`, true));

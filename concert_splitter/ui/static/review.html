@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Review – Concert Splitter</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <script type="module" src="/static/review.js"></script>
+</head>
+<body>
+<main>
+  <header>
+    <a href="/">← Jobs</a>
+    <h1 id="heading">Review</h1>
+    <span id="status" class="chip"></span>
+  </header>
+
+  <fieldset id="editor" disabled>
+    <section class="panel">
+      <div class="album">
+        <label>Artist <input id="artist" autocomplete="off"></label>
+        <label>Date <input id="date" type="date"></label>
+        <label>Venue <input id="venue" autocomplete="off"></label>
+        <label>City <input id="city" autocomplete="off"></label>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div id="wave"></div>
+      <div class="transport">
+        <button id="play" type="button" title="Play / pause (space)">▶ Play</button>
+        <button id="prev" type="button" title="Previous cut ([)">⏮ Cut</button>
+        <button id="next" type="button" title="Next cut (])">Cut ⏭</button>
+        <button id="check" type="button" title="Play 5 s either side of the nearest cut (c)">◀▶ Check cut</button>
+        <button id="split" type="button" title="Split the segment at the playhead (s)">✂ Split here</button>
+        <button id="undo" type="button" title="Undo (Ctrl+Z)">↶ Undo</button>
+        <label class="small">Zoom <input id="zoom" type="range" min="0" max="200" step="5" value="0"></label>
+        <span id="time" class="time small"></span>
+      </div>
+      <div class="keys small muted">
+        <kbd>space</kbd> play/pause · <kbd>[</kbd> <kbd>]</kbd> previous/next cut ·
+        <kbd>c</kbd> check the nearest cut · <kbd>s</kbd> split here · drag a region edge to move a cut
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="actions">
+        <button id="save" class="primary" type="button">Save</button>
+        <button id="export" type="button">Export</button>
+        <button id="rerun" type="button" title="Analyze again using these album fields and song titles">Re-run with these priors</button>
+        <span id="dirty" class="small muted"></span>
+      </div>
+      <p id="message" class="message small"></p>
+    </section>
+
+    <section class="panel">
+      <ol id="segments" class="segments"></ol>
+    </section>
+  </fieldset>
+</main>
+</body>
+</html>

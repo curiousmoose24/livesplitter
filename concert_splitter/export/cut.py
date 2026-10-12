@@ -42,6 +42,7 @@ LOSSY_FORMATS: dict[str, tuple[str, str, str]] = {
 }
 DEFAULT_BITRATE = {"mp3": 192_000, "aac": 192_000, "opus": 128_000, "vorbis": 192_000}
 MIN_COPY_TRACK_S = 0.1  # a few codec frames: anything shorter is cut exactly instead
+FRAME_SAMPLES = 4096  # exact cuts re-chunk to this (FLAC's usual block size)
 # A copy cuts by timestamps; if they disagree with the decoded length by more than this,
 # the stream has gaps and only sample positions are trustworthy.
 TIMELINE_TOLERANCE_S = 0.5
@@ -120,7 +121,12 @@ def exact_cmd(source: Path, cut: CutPlan, cuts_s: list[float], outputs: list[Pat
 
     def trim(i: int) -> str:
         end = f":end_sample={edges[i + 1]}" if edges[i + 1] is not None else ""
-        return f"atrim=start_sample={edges[i]}{end},asetpts=PTS-STARTPTS[o{i}]"
+        # atrim's first frame is whatever is left of a decoded frame (can be a few
+        # samples); FLAC sizes its blocks from the first frame and refuses < 16
+        return (
+            f"atrim=start_sample={edges[i]}{end},asetpts=PTS-STARTPTS,"
+            f"asetnsamples=n={FRAME_SAMPLES}:p=0[o{i}]"
+        )
 
     head = f"[0:{cut.stream_index}]asetpts=N/SR/TB"  # timeline = decoded sample count
     if n == 1:

@@ -89,7 +89,7 @@ def ingest(job: Job, settings: Settings) -> AudioAssets:
             "duration_s": round(duration_s, 3),
         },
     )
-    _save_assets(job, job_dir, assets)
+    save_assets(job, job_dir, assets)
     return assets
 
 
@@ -101,7 +101,7 @@ def _source_stamp(job: Job) -> list[int] | None:
     return [st.st_size, st.st_mtime_ns]
 
 
-def _save_assets(job: Job, job_dir: Path, assets: AudioAssets) -> None:
+def save_assets(job: Job, job_dir: Path, assets: AudioAssets) -> None:
     record: dict[str, Any] = {
         "source": job.source,
         "stamp": _source_stamp(job),

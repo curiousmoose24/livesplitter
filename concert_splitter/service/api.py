@@ -22,11 +22,20 @@ from concert_splitter.config import Settings
 from concert_splitter.export import ExportError, check_plan
 from concert_splitter.ingest.detect import detect_kind, is_url
 from concert_splitter.ingest.tools import IngestError
-from concert_splitter.models import Job, JobOverrides, JobStatus, SourceKind, SplitPlan
-from concert_splitter.service import joblog
+from concert_splitter.models import (
+    Job,
+    JobOverrides,
+    JobStatus,
+    Priors,
+    SetlistEntry,
+    SourceKind,
+    SplitPlan,
+)
+from concert_splitter.service import joblog, prefs
 from concert_splitter.service.store import Conflict, JobRecord, JobStore, not_running
 from concert_splitter.service.watch import Watcher, move_processed
 from concert_splitter.service.worker import Worker
+from concert_splitter.ui import routes as ui
 
 log = logging.getLogger(__name__)
 
@@ -40,11 +49,64 @@ class JobRequest(BaseModel):
     auto_export: bool = False
 
 
+class RerunRequest(BaseModel):
+    """Album fields, and every song title in order (``None``: titles weren't edited)."""
+
+    artist: str | None = None
+    date: dt.date | None = None
+    venue: str | None = None
+    city: str | None = None
+    titles: list[str] | None = None
+
+
+def rerun_priors(base: Priors, req: RerunRequest) -> Priors:
+    """``base`` with the edited album fields and setlist.
+
+    Entries keep what is known about them (expected length, chapter start, MBID) when
+    their title is unchanged; renamed or new titles start blank.
+    """
+    album = {"artist": req.artist, "date": req.date, "venue": req.venue, "city": req.city}
+    titles = [t.strip() for t in req.titles or [] if t.strip()]
+    if titles == [e.title for e in base.entries]:
+        return base.model_copy(update=album)
+    known = {e.title.casefold(): e for e in reversed(base.entries)}  # first one wins
+    entries = []
+    for i, title in enumerate(titles, 1):
+        old = known.pop(title.casefold(), None)
+        entries.append(
+            old.model_copy(update={"position": i, "title": title})
+            if old
+            else SetlistEntry(position=i, title=title)
+        )
+    complete = base.complete_timestamps and all(e.known_start_s is not None for e in entries)
+    return base.model_copy(update={**album, "entries": entries, "complete_timestamps": complete})
+
+
+def rerun_record(record: JobRecord, req: RerunRequest) -> JobRecord:
+    """The job queued again for analysis.
+
+    The album fields become the job's overrides. Without edited titles the priors
+    stage runs again with them (a corrected artist or date can now find the setlist
+    online); with edited titles those are the setlist (``analyze(priors=...)``).
+    """
+    overrides = JobOverrides(artist=req.artist, date=req.date, venue=req.venue, city=req.city)
+    job = record.job.model_copy(update={"overrides": overrides, "status": JobStatus.queued})
+    priors = None
+    if req.titles is not None:
+        base = record.plan.priors if record.plan else record.priors or Priors()
+        priors = rerun_priors(base, req)
+    return record.model_copy(  # back to review, even if the job first asked for auto-export
+        update={"job": job, "priors": priors, "auto_export": False, "export_requested": False,
+                "error": None}
+    )  # fmt: skip
+
+
 class JobSummary(BaseModel):
     id: str
     source: str
     kind: SourceKind
     status: JobStatus
+    pending: bool  # the worker has something to do (queued, or an export requested)
     created_at: dt.datetime
     updated_at: dt.datetime
     error: str | None
@@ -57,7 +119,7 @@ class JobSummary(BaseModel):
     def of(cls, r: JobRecord) -> JobSummary:
         plan = r.plan
         return cls(
-            id=r.id, source=r.job.source, kind=r.job.kind, status=r.status,
+            id=r.id, source=r.job.source, kind=r.job.kind, status=r.status, pending=r.pending,
             created_at=r.job.created_at, updated_at=r.updated_at, error=r.error,
             artist=plan.priors.artist if plan else None,
             date=plan.priors.date if plan else None,
@@ -71,13 +133,15 @@ class JobDetail(JobSummary):
     overrides: JobOverrides | None = None
     plan: SplitPlan | None = None
     tracks: list[str] = Field(default_factory=list)
+    album_dir: str | None = None
     duration_s: float | None = None
 
     @classmethod
     def of(cls, r: JobRecord) -> JobDetail:
         return cls(
             **JobSummary.of(r).model_dump(), overrides=r.job.overrides, plan=r.plan,
-            tracks=r.tracks, duration_s=r.assets.duration_s if r.assets else None,
+            tracks=r.tracks, album_dir=r.album_dir,
+            duration_s=r.assets.duration_s if r.assets else None,
         )  # fmt: skip
 
 
@@ -85,7 +149,7 @@ class Service:
     """The store, the worker and the watch folder, started and stopped together."""
 
     def __init__(self, settings: Settings, store: JobStore | None = None) -> None:
-        self.settings = settings
+        self.settings = prefs.apply_saved(settings)
         self.store = store or JobStore.for_config(settings.config_dir)
         self.worker = Worker(self.store, settings)
         self.watcher = Watcher(self.store, settings, on_job=self.worker.wake)
@@ -109,8 +173,8 @@ class Service:
 def create_app(settings: Settings | None = None, service: Service | None = None,
                background: bool = True) -> FastAPI:  # fmt: skip
     """The API app. ``background=False`` (tests) leaves the worker and watcher stopped."""
-    settings = settings or Settings()
-    svc = service or Service(settings)
+    svc = service or Service(settings or Settings())
+    settings = svc.settings
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
@@ -200,6 +264,29 @@ def create_app(settings: Settings | None = None, service: Service | None = None,
         svc.worker.wake()
         return JobDetail.of(record)
 
+    @app.post("/jobs/{job_id}/rerun", status_code=status.HTTP_202_ACCEPTED)
+    def rerun_job(job_id: str, req: RerunRequest) -> JobDetail:
+        """Analyze again with these album fields and (if edited) song titles."""
+        get_record(job_id)
+        try:
+            record = store.modify(job_id, lambda r: rerun_record(r, req), require=not_running)
+        except Conflict as e:
+            raise conflict(e) from e
+        log.info(
+            "job re-run",
+            extra={"job_id": job_id, "titles": None if req.titles is None else len(req.titles)},
+        )
+        svc.worker.wake()
+        return JobDetail.of(record)
+
+    @app.get("/settings")
+    def get_settings() -> prefs.Prefs:
+        return prefs.current(settings)
+
+    @app.put("/settings")
+    def put_settings(new: prefs.Prefs) -> prefs.Prefs:
+        return prefs.save(settings, new)
+
     @app.delete("/jobs/{job_id}", status_code=status.HTTP_204_NO_CONTENT)
     def delete_job(job_id: str) -> Response:
         """Forget a job and its scratch files. Exported albums and inputs stay."""
@@ -221,6 +308,7 @@ def create_app(settings: Settings | None = None, service: Service | None = None,
         except FileNotFoundError:
             return ""
 
+    ui.mount(app, store, settings)
     return app
 
 

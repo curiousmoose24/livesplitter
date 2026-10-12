@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from concert_splitter.config import Settings
+from concert_splitter.ingest import ASSETS_FILE, save_assets
 from concert_splitter.ingest.detect import VIDEO_EXTENSIONS, detect_kind
 from concert_splitter.ingest.tools import IngestError
 from concert_splitter.models import Job, JobStatus, SourceKind
@@ -138,6 +139,8 @@ def move_processed(record: JobRecord, store: JobStore, settings: Settings, ok: b
     if not src.exists():
         return None
     folder = settings.input_dir / (DONE_DIR if ok else FAILED_DIR)
+    if src.parent.resolve() == folder.resolve():
+        return None  # a re-run of a job that was already moved here
     folder.mkdir(parents=True, exist_ok=True)
     dst = folder / src.name
     n = 2
@@ -145,11 +148,17 @@ def move_processed(record: JobRecord, store: JobStore, settings: Settings, ok: b
         dst = folder / f"{src.stem} ({n}){src.suffix}"
         n += 1
     src.rename(dst)
-    changes: dict[str, object] = {"watch_path": str(dst)}
-    if record.job.source == str(src):
-        changes["job"] = record.job.model_copy(update={"source": str(dst)})
-    if record.assets is not None and record.assets.source_audio == src:
-        changes["assets"] = record.assets.model_copy(update={"source_audio": dst})
-    store.update(record.id, **changes)
+
+    def repoint(r: JobRecord) -> JobRecord:  # on the current record, inside the write
+        changes: dict[str, object] = {"watch_path": str(dst)}
+        if r.job.source == str(src):
+            changes["job"] = r.job.model_copy(update={"source": str(dst)})
+        if r.assets is not None and r.assets.source_audio == src:
+            changes["assets"] = r.assets.model_copy(update={"source_audio": dst})
+        return r.model_copy(update=changes)
+
+    record = store.modify(record.id, repoint)
+    if record.assets is not None and (settings.work_dir / record.id / ASSETS_FILE).is_file():
+        save_assets(record.job, settings.work_dir / record.id, record.assets)  # still reusable
     log.info("watch folder: file moved", extra={"job_id": record.id, "to": str(dst)})
     return dst

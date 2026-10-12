@@ -12,6 +12,7 @@ from __future__ import annotations
 import itertools
 import logging
 import math
+import re
 import shutil
 import tempfile
 import time
@@ -45,12 +46,17 @@ class ExportError(RuntimeError):
     """The plan could not be exported. Nothing was written to the library."""
 
 
-def export(plan: SplitPlan, assets: AudioAssets, settings: Settings) -> list[Path]:
-    """Write the plan's tracks into the library; returns the track paths in order."""
+def export(
+    plan: SplitPlan, assets: AudioAssets, settings: Settings, replace: Path | None = None
+) -> list[Path]:
+    """Write the plan's tracks into the library; returns the track paths in order.
+
+    ``replace``: where this job was exported before. A re-export after an edit replaces
+    that album when it lands in the same place (also when it was a " (2)" copy).
+    """
     t0 = time.perf_counter()
     check_plan(plan, assets.duration_s)
-    meta = assets.source_meta
-    album = Album.from_priors(plan.priors, fallback_title=meta.get("title"))
+    album = _album(plan, assets)
     try:
         cut = plan_cut(assets.source_audio, assets.duration_s, settings.exact_lossy_cuts)
     except IngestError as e:
@@ -58,12 +64,15 @@ def export(plan: SplitPlan, assets: AudioAssets, settings: Settings) -> list[Pat
 
     artist_dir = settings.output_dir / safe_name(album.artist, UNKNOWN_ARTIST)
     artist_dir.mkdir(parents=True, exist_ok=True)
+    target, overwrite = artist_dir / album.folder, settings.overwrite
+    if replace is not None and replace.is_dir() and _same_album(replace, target):
+        target, overwrite = replace, True
     # Hidden (Navidrome skips dot folders) and on the same filesystem: a rename moves it.
     tmp = Path(tempfile.mkdtemp(prefix=".cs-export-", dir=artist_dir))
     try:
         tmp.chmod(0o755)
         names, cut = _write_album(plan, assets, settings, album, cut, tmp)
-        final = _move_into_place(tmp, artist_dir / album.folder, settings.overwrite)
+        final = _move_into_place(tmp, target, overwrite)
     except BaseException:
         shutil.rmtree(tmp, ignore_errors=True)
         raise
@@ -81,6 +90,19 @@ def export(plan: SplitPlan, assets: AudioAssets, settings: Settings) -> list[Pat
         },
     )
     return tracks
+
+
+def _album(plan: SplitPlan, assets: AudioAssets) -> Album:
+    return Album.from_priors(plan.priors, fallback_title=assets.source_meta.get("title"))
+
+
+def _same_album(previous: Path, target: Path) -> bool:
+    """``previous`` is ``target`` or a `` (n)`` copy of it next to it."""
+    if previous.parent != target.parent:
+        return False
+    return previous.name == target.name or bool(
+        re.fullmatch(re.escape(target.name) + r" \(\d+\)", previous.name)
+    )
 
 
 def check_plan(plan: SplitPlan, duration_s: float) -> None:

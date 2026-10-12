@@ -214,15 +214,6 @@ def test_finished_files_move_to_done_or_failed(store: JobStore, settings: Settin
 # --- API --------------------------------------------------------------------------------
 
 
-@pytest.fixture
-def client(settings: Settings, store: JobStore, fake: FakePipeline):
-    service = Service(settings, store)
-    joblog.install(settings.config_dir)
-    with TestClient(create_app(settings, service, background=False)) as c:
-        c.service = service  # type: ignore[attr-defined]
-        yield c
-
-
 @needs_ffmpeg
 def test_api_runs_a_job_end_to_end(client: TestClient, settings: Settings) -> None:
     media(settings.input_dir, "show.wav")
