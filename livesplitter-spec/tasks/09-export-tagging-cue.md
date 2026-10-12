@@ -20,7 +20,7 @@ Put this in `concert_splitter/export/`, with one entry point: `export(plan, asse
    - If the date is unknown, use `Unknown Date`.
 3. **Tags (mutagen), written to FLAC (Vorbis comments), MP3 (ID3v2.4) and M4A:**
    - `artist`, `albumartist`
-   - `album` = `Venue` (the date has its own tag and is in the folder name)
+   - `album` = `Venue`, preceded by its intro when the source had one (`Live on KEXP`). The date has its own tag and is in the folder name.
    - `title`
    - `tracknumber`, `tracktotal`
    - `date`
@@ -53,7 +53,8 @@ This output may go into a beets-managed library. beets tends to re-match live tr
 - **Timeline:** cuts are in decoded samples from the first sample, like the analysis WAV, so a non-zero stream start time doesn't shift them. If the container's duration and the decoded length differ by more than 0.5 s (timestamp gaps), copy mode would cut by the wrong timeline, so export falls back to sample-exact cutting.
 - **Naming:**
   - Album folder: `YYYY-MM-DD - Venue`, then just the date, then the source title, then `Unknown Date`.
-  - Album tag: the venue alone, then the source title, then `Live`. No date and no city.
+  - Album tag: `<venue_intro> <venue>` (`Live at Wembley Stadium`), or the venue alone. A city counts only with an intro (`Live in Moscow`). Without either, the source title, then `Live`. No date.
+  - `cs resplit` gets the intro back by matching the cue's album title against `REM VENUE` or `REM CITY`.
   - The cue sheet carries `REM VENUE` and `REM CITY`, which `cs resplit` reads back. For cue sheets from older exports, whose album title was `YYYY-MM-DD – Venue, City`, it parses that title instead.
   - `NN` is zero-padded to the track count, with at least two digits.
   - Names are sanitized for SMB/Windows and capped at 200 bytes.

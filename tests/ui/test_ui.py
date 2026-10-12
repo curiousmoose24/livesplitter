@@ -160,10 +160,12 @@ BASE = Priors(
 
 
 def test_rerun_priors_keep_the_setlist_when_titles_are_unchanged() -> None:
-    req = RerunRequest(artist="New", date=dt.date(2024, 5, 17), titles=["One", "Two", "Three"])
+    req = RerunRequest(artist="New", date=dt.date(2024, 5, 17), venue_intro="Live on",
+                       titles=["One", "Two", "Three"])  # fmt: skip
     same = rerun_priors(BASE, req)
     assert same.entries == BASE.entries and same.complete_timestamps
     assert (same.artist, same.date, same.venue) == ("New", dt.date(2024, 5, 17), None)
+    assert same.venue_intro == "Live on"
 
 
 def test_rerun_priors_rebuild_the_setlist_from_edited_titles() -> None:

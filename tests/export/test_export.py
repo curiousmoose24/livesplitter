@@ -459,3 +459,21 @@ def test_mbids_follow_the_setlist_and_survive_title_edits() -> None:
     moved = plan_for(30.0, CUTS, ['Closer: "Finale"', "Banter", "Opener"],
                      kinds=["song", "banter", "song"])  # fmt: skip
     assert layout.mbid_for(moved) == {0: PRIORS.entries[2].mbid, 2: PRIORS.entries[0].mbid}
+
+
+@pytest.mark.parametrize(
+    ("venue", "city", "intro", "album", "folder"),
+    [("KEXP", None, "Live on", "Live on KEXP", "2024-05-17 - KEXP"),
+     ("The Fillmore", "SF", "Live at", "Live at The Fillmore", "2024-05-17 - The Fillmore"),
+     (None, "Moscow", "Live in", "Live in Moscow", "2024-05-17"),
+     ("The Fillmore", "San Francisco", None, "The Fillmore", "2024-05-17 - The Fillmore"),
+     (None, "Moscow", None, "Some Video", "2024-05-17"),  # a city alone, unintroduced: no title
+     (None, None, "Live at", "Some Video", "2024-05-17")],
+)  # fmt: skip
+def test_album_title_keeps_the_intro(
+    venue: str | None, city: str | None, intro: str | None, album: str, folder: str
+) -> None:
+    priors = Priors(artist="The Band", date=dt.date(2024, 5, 17), venue=venue, city=city,
+                    venue_intro=intro)  # fmt: skip
+    got = layout.Album.from_priors(priors, fallback_title="Some Video")
+    assert (got.title, got.folder) == (album, folder)

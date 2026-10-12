@@ -7,7 +7,7 @@ import json
 import logging
 import re
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, get_args
 
 import typer
 
@@ -24,6 +24,7 @@ from concert_splitter.models import (
     Priors,
     Segment,
     SplitPlan,
+    VenueIntro,
 )
 from concert_splitter.service import prefs
 from concert_splitter.service.store import JobStore
@@ -255,15 +256,19 @@ def plan_from_cue(text: str, duration_s: float) -> SplitPlan:
             date = dt.date.fromisoformat(raw[:10])
         except ValueError:
             date = None
+    intro = None
     if "REM VENUE" in album or "REM CITY" in album:
         venue, city = album.get("REM VENUE", ""), album.get("REM CITY", "")
+        intro = next((i for i in get_args(VenueIntro)  # the album title: "Live at <venue>"
+                      if album.get("TITLE") in (f"{i} {venue}", f"{i} {city}")), None)  # fmt: skip
     else:  # older exports: the album title was "YYYY-MM-DD <en dash> Venue, City"
         head, sep, place = album.get("TITLE", "").partition("\u2013")
         if not (sep and _ISO_DATE.fullmatch(head.strip())):
             place = ""
         venue, _, city = place.partition(",")
     priors = Priors(artist=album.get("PERFORMER") or None, date=date,
-                    venue=venue.strip() or None, city=city.strip() or None)  # fmt: skip
+                    venue=venue.strip() or None, city=city.strip() or None,
+                    venue_intro=intro)  # fmt: skip
     segments = [
         Segment(index=i, start_s=s, end_s=e, title=str(t.get("TITLE") or f"Track {i + 1:02d}"),
                 kind="banter" if t.get("TITLE") == "Banter" else "song", confidence=1.0)

@@ -30,14 +30,17 @@ def safe_name(name: str, fallback: str = "Untitled") -> str:
 @dataclass(frozen=True)
 class Album:
     artist: str
-    title: str  # the venue: the date is in its own tag, and the folder name
+    title: str  # "Live at Venue", or the venue alone: the date is in its own tag
     folder: str  # "YYYY-MM-DD - Venue"
     date: str | None  # ISO date for the tag
 
     @classmethod
     def from_priors(cls, priors: Priors, fallback_title: str | None = None) -> Album:
         date = priors.date.isoformat() if priors.date else None
-        title = priors.venue or fallback_title or "Live"
+        place = (priors.venue or priors.city) if priors.venue_intro else priors.venue
+        if place and priors.venue_intro:
+            place = f"{priors.venue_intro} {place}"  # "Live on KEXP", "Live in Moscow"
+        title = place or fallback_title or "Live"
         folder = f"{date or UNKNOWN_DATE} - {priors.venue}" if priors.venue else date
         if folder is None:
             folder = safe_name(fallback_title, UNKNOWN_DATE) if fallback_title else UNKNOWN_DATE

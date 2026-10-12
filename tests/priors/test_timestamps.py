@@ -322,6 +322,13 @@ TITLES = [
         "Sunn O))) @ Roadburn, Tilburg 20/04/2019",
         "Sunn O)))", dt.date(2019, 4, 20), "Roadburn", "Tilburg",
     ),
+    (
+        "The Example Band - Full Performance (Live on KEXP)",
+        "The Example Band", None, "KEXP", None,
+    ),
+    ("The Example Band - Full Concert", "The Example Band", None, None, None),
+    ("The Example Band live on Letterman 2015", "The Example Band", None, "Letterman", None),
+    ("The Example Band - Live on Stage", "The Example Band", None, None, None),
 ]  # fmt: skip
 
 
@@ -484,10 +491,33 @@ def test_timestamps_beat_an_untimed_list() -> None:
     [("Band: Session", "April 24, 2019 | The host -- A fine set", dt.date(2019, 4, 24)),
      ("Band: Session", "2019-04-24\nA fine set", dt.date(2019, 4, 24)),
      ("Band: Session", "A fine set, first played on April 24, 2019.", None),  # not a dateline
-     ("Band - May 1, 2020", "April 24, 2019 | The host", dt.date(2020, 5, 1))],  # title wins
+     ("Band - May 1, 2020", "April 24, 2019 | The host", dt.date(2020, 5, 1)),  # title wins
+     ("Band: Session", "A studio session.\n\nRecorded March 17, 2019.", dt.date(2019, 3, 17)),
+     ("Band: Session", "Filmed live at the Club on 17 May 2024 by us", dt.date(2024, 5, 17)),
+     ("Band: Session", "Recorded live.\nTheir album came out May 1, 2020.", None)],  # not after it
 )  # fmt: skip
-def test_a_dateline_opening_the_description_dates_the_show(
-    title: str, description: str, date: dt.date | None
-) -> None:
+def test_the_description_dates_the_show(title: str, description: str, date: dt.date | None) -> None:
     priors = priors_from_source(_assets({"title": title, "description": description}))
     assert priors is not None and priors.date == date
+
+
+@pytest.mark.parametrize(
+    ("title", "intro"),
+    [("The Example Band - Full Performance (Live on KEXP)", "Live on"),
+     ("Radiohead - Live at Glastonbury (1997)", "Live at"),
+     ("Nirvana live at the Paramount, Seattle - 24 October 1991", "Live at"),
+     ("Pearl Jam @ Madison Square Garden, New York 12/05/2003", "Live at"),
+     ("Metallica Live in Moscow 1991 [Full Concert] HD", "Live in"),
+     ("The Example Band LIVE FROM The Basement", "Live from"),
+     ("The Example Band: Studio Session Concert", None),  # a venue, but no intro
+     ("2019-05-12 Phish - Dick's Sporting Goods Park, Commerce City, CO", None)],
+)  # fmt: skip
+def test_title_keeps_how_it_introduced_the_place(title: str, intro: str | None) -> None:
+    assert parse_title(title).venue_intro == intro
+
+
+def test_overridden_venue_keeps_the_titles_intro() -> None:
+    meta = {"title": "The Example Band - Live at The Club"}
+    job = Job(source="x", kind=SourceKind.youtube, overrides=JobOverrides(venue="The Hall"))
+    priors = priors_from_source(_assets(meta), job)
+    assert priors is not None and (priors.venue_intro, priors.venue) == ("Live at", "The Hall")

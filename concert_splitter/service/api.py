@@ -32,6 +32,7 @@ from concert_splitter.models import (
     SetlistEntry,
     SourceKind,
     SplitPlan,
+    VenueIntro,
 )
 from concert_splitter.progress import Progress
 from concert_splitter.service import fileinfo, joblog, prefs
@@ -66,6 +67,7 @@ class RerunRequest(BaseModel):
     date: dt.date | None = None
     venue: str | None = None
     city: str | None = None
+    venue_intro: VenueIntro | None = None
     titles: list[str] | None = None
 
 
@@ -75,7 +77,8 @@ def rerun_priors(base: Priors, req: RerunRequest) -> Priors:
     Entries keep what is known about them (expected length, chapter start, MBID) when
     their title is unchanged; renamed or new titles start blank.
     """
-    album = {"artist": req.artist, "date": req.date, "venue": req.venue, "city": req.city}
+    album = {"artist": req.artist, "date": req.date, "venue": req.venue, "city": req.city,
+             "venue_intro": req.venue_intro}  # fmt: skip
     titles = [t.strip() for t in req.titles or [] if t.strip()]
     if titles == [e.title for e in base.entries]:
         return base.model_copy(update=album)
@@ -99,7 +102,8 @@ def rerun_record(record: JobRecord, req: RerunRequest) -> JobRecord:
     stage runs again with them (a corrected artist or date can now find the setlist
     online); with edited titles those are the setlist (``analyze(priors=...)``).
     """
-    overrides = JobOverrides(artist=req.artist, date=req.date, venue=req.venue, city=req.city)
+    overrides = JobOverrides(artist=req.artist, date=req.date, venue=req.venue, city=req.city,
+                             venue_intro=req.venue_intro)  # fmt: skip
     job = record.job.model_copy(update={"overrides": overrides, "status": JobStatus.queued})
     priors = None
     if req.titles is not None:

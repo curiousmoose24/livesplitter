@@ -40,6 +40,11 @@ class JobStatus(StrEnum):
     failed = "failed"
 
 
+# How the source introduced the place: "Live on KEXP", "Live in Moscow". The album tag
+# keeps it ("Live at Wembley Stadium"); the folder name and setlist.fm search don't.
+VenueIntro = Literal["Live at", "Live from", "Live in", "Live on"]
+
+
 class JobOverrides(BaseModel):
     """User-supplied album metadata. Always wins over anything inferred."""
 
@@ -47,8 +52,9 @@ class JobOverrides(BaseModel):
     date: dt.date | None = None
     venue: str | None = None
     city: str | None = None
+    venue_intro: VenueIntro | None = None
 
-    @field_validator("artist", "date", "venue", "city", mode="before")
+    @field_validator("artist", "date", "venue", "city", "venue_intro", mode="before")
     @classmethod
     def _blank_is_unset(cls, value: Any) -> Any:
         # Forms and the API send "" for untouched fields; that must not override anything.
@@ -89,6 +95,7 @@ class Priors(BaseModel):
     date: dt.date | None = None
     venue: str | None = None
     city: str | None = None
+    venue_intro: VenueIntro | None = None
     entries: list[SetlistEntry] = Field(default_factory=list)
     source: Literal["chapters", "description", "comments", "setlistfm", "none"] = "none"
     complete_timestamps: bool = False

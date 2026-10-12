@@ -16,7 +16,7 @@ Create the package skeleton, the shared data models every other task depends on,
      - `kind: SourceKind`
      - `status`
      - `created_at`
-     - `overrides` (optional: artist, date, venue, city)
+     - `overrides` (optional: artist, date, venue, city, venue_intro)
    - `AudioAssets` — fields:
      - `analysis_wav: Path` (mono, 22050 Hz)
      - `source_audio: Path` (original stream, untouched)
@@ -31,6 +31,7 @@ Create the package skeleton, the shared data models every other task depends on,
      - `mbid: str | None`
    - `Priors` — fields:
      - `artist`, `date`, `venue`, `city`
+     - `venue_intro`: `VenueIntro` = one of `"Live at"`, `"Live from"`, `"Live in"`, `"Live on"`, or None. It records how the source introduced the place. The album tag keeps it; the folder name and the setlist.fm search don't.
      - `entries: list[SetlistEntry]`
      - `source: Literal["chapters","description","comments","setlistfm","none"]`
      - `complete_timestamps: bool`

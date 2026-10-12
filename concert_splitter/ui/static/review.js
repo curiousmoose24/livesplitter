@@ -33,7 +33,7 @@ const COLORS = {
   mid: "rgba(217, 154, 30, 0.28)",
   low: "rgba(214, 69, 69, 0.28)",
 };
-const ALBUM_FIELDS = ["artist", "date", "venue", "city"];
+const ALBUM_FIELDS = ["artist", "date", "venue_intro", "venue", "city"];
 
 const jobId = decodeURIComponent(location.pathname.split("/").filter(Boolean).pop());
 const $ = (id) => document.getElementById(id);

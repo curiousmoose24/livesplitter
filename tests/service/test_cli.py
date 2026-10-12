@@ -138,6 +138,7 @@ def test_plan_from_our_cue_sheet_round_trips() -> None:
     [
         ('REM VENUE "Tiny Desk"\nREM CITY "Washington"', "Tiny Desk", "Tiny Desk", "Washington"),
         ('REM VENUE "Tiny Desk"', "Tiny Desk", "Tiny Desk", None),
+        ('REM VENUE "KEXP"', "Live on KEXP", "KEXP", None),
         ("", "2024-05-17 \u2013 The Fillmore, San Francisco", "The Fillmore", "San Francisco"),
         ("", "Some Video Title", None, None),  # the source title: not a place
     ],
@@ -149,6 +150,7 @@ def test_cue_gives_the_venue_also_from_older_exports(
     cue += '  TRACK 01 AUDIO\n    TITLE "Song"\n    INDEX 01 00:00:00\n'
     priors = plan_from_cue(cue, 30.0).priors
     assert (priors.venue, priors.city) == (venue, city)
+    assert priors.venue_intro == ("Live on" if title == "Live on KEXP" else None)
 
 
 def test_resplit_uses_the_decoded_length_the_plan_was_made_on(env: Settings) -> None:

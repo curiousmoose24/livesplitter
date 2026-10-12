@@ -12,10 +12,10 @@ import statistics
 import unicodedata
 from collections.abc import Iterable
 from dataclasses import dataclass
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 from concert_splitter.config import Settings
-from concert_splitter.models import AudioAssets, Job, Priors, SetlistEntry
+from concert_splitter.models import AudioAssets, Job, Priors, SetlistEntry, VenueIntro
 
 log = logging.getLogger(__name__)
 
@@ -309,7 +309,10 @@ _NOISE = (
     r"|multi-?cam|remaster(?:ed)?|audio|video|soundboard|sbd|aud|matrix|live(?:stream)?|stream"
     r"|webcast|broadcast"
 )
-_VENUE_BRACKET_RE = re.compile(r"[(\[]([^)\]]*(?:\blive\s+(?:at|from|in)\b|@)[^)\]]*)[)\]]", re.I)
+_LIVE_ON = r"\blive\s+on\b(?!\s+(?:stage|tour)\b)"  # "Live on KEXP", not "live on stage"
+_VENUE_BRACKET_RE = re.compile(
+    rf"[(\[]([^)\]]*(?:\blive\s+(?:at|from|in)\b|{_LIVE_ON}|@)[^)\]]*)[)\]]", re.I
+)
 _BRACKET_RE = re.compile(r"[(\[]([^)\]]*)[)\]]")
 _NOISE_WORD_RE = re.compile(rf"\b(?:{_NOISE})\b", re.I)
 _NOISE_PHRASE_RE = re.compile(
@@ -326,6 +329,7 @@ _MARKERS = [
     (re.compile(r"\blive\s+(?:at|from)\b", re.I), "venue"),
     (re.compile(r"@"), "venue"),
     (re.compile(r"\blive\s+in\b", re.I), "city"),
+    (re.compile(_LIVE_ON, re.I), "venue"),  # a radio or TV session: the station or show
 ]
 
 
@@ -335,6 +339,7 @@ class TitleInfo:
     date: dt.date | None = None
     venue: str | None = None
     city: str | None = None
+    venue_intro: VenueIntro | None = None
 
 
 def _make_date(y: int, m: int, d: int) -> dt.date | None:
@@ -396,6 +401,8 @@ def parse_title(title: str | None) -> TitleInfo:
         if not m:
             continue
         info.artist = _tidy(re.sub(r"\blive\b\s*$", "", s[: m.start()].strip(), flags=re.I))
+        phrase = "live at" if m.group(0) == "@" else " ".join(m.group(0).split()).lower()
+        info.venue_intro = cast(VenueIntro, phrase.capitalize())  # "Live at", "Live on"
         rest = _SEP_RE.split(s[m.end() :])[0]
         rest = _BRACKET_RE.split(rest)[0]
         place, _, city = rest.partition(",")
@@ -409,8 +416,9 @@ def parse_title(title: str | None) -> TitleInfo:
     parts = [p for p in (_tidy(x) for x in _SEP_RE.split(s)) if p]
     parts = [p for p in parts if not re.fullmatch(r"(?:live|in concert|(?:19|20)\d{2})", p, re.I)]
     # A bare name ("show.flac", "Daft Punk") is no evidence of an artist: export files it
-    # under "Unknown Artist" rather than guess. A separator or a date makes it a title.
-    if parts and (len(parts) > 1 or date):
+    # under "Unknown Artist" rather than guess. A separator or a date makes it a title,
+    # also when all after the separator was noise ("Artist - Full Performance").
+    if parts and (len(parts) > 1 or date or _SEP_RE.search(s)):
         info.artist = _tidy(re.sub(r"\s+live$", "", parts[0], flags=re.I))
     # Taper style "Artist - Venue, City": only trust a bare segment when it has a comma.
     if len(parts) > 1 and "," in parts[1]:
@@ -424,13 +432,23 @@ def parse_title(title: str | None) -> TitleInfo:
 
 
 LEADING_DATE_CHARS = 40  # "April 24, 2019 | Host -- ...": a dateline, not a date in the prose
+# "Recorded March 17, 2019.", "Filmed live at the Fillmore on May 17, 2024": the date
+# of this recording, wherever it is. Other dates in the prose are about other things.
+_RECORDED_RE = re.compile(r"\b(?:recorded|filmed|taped|captured)\b", re.I)
+RECORDED_DATE_CHARS = 80  # how far after "recorded" the date may be (same line)
 
 
 def _description_info(description: str | None) -> TitleInfo:
-    """A date opening the description (a dateline); dates later on are about other things."""
-    head = _strip_edges((description or "").lstrip()[:LEADING_DATE_CHARS].split("\n", 1)[0])
+    """The date of the recording: a dateline opening the description, or a date that
+    follows "recorded" (filmed, taped, captured)."""
+    text = description or ""
+    head = _strip_edges(text.lstrip()[:LEADING_DATE_CHARS].split("\n", 1)[0])
     for regex, _ in _DATE_RES:
         if (m := regex.match(head)) and (date := extract_date(m.group(0))[0]) is not None:
+            return TitleInfo(date=date)
+    for m in _RECORDED_RE.finditer(text):
+        after = text[m.end() : m.end() + RECORDED_DATE_CHARS].split("\n", 1)[0]
+        if (date := extract_date(after)[0]) is not None:
             return TitleInfo(date=date)
     return TitleInfo()
 
@@ -466,7 +484,7 @@ def priors_from_source(
     from_description = _description_info(meta.get("description"))
     overrides = job.overrides if job and job.overrides else None
     fields: dict[str, Any] = {}
-    for name in ("artist", "date", "venue", "city"):
+    for name in ("artist", "date", "venue", "city", "venue_intro"):
         fields[name] = next(
             (
                 v

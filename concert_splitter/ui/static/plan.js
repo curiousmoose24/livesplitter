@@ -127,7 +127,7 @@ export function setKind(plan, i, kind) {
 
 export function setAlbum(plan, fields) {
   const out = copy(plan);
-  for (const k of ["artist", "date", "venue", "city"]) {
+  for (const k of ["artist", "date", "venue_intro", "venue", "city"]) {
     if (k in fields) out.priors[k] = fields[k] ? String(fields[k]).trim() || null : null;
   }
   return out;

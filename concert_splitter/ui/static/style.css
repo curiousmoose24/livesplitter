@@ -165,9 +165,13 @@ table.jobs tr:has(+ tr.progress-row) td { border-bottom: 0; }
 
 /* --- review --- */
 
-.album { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.album {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) auto minmax(0, 2fr) minmax(0, 1.5fr);
+  gap: 8px;
+}
 .album label { display: flex; flex-direction: column; gap: 2px; font-size: 0.85rem; color: var(--muted); }
-.album input { color: var(--text); }
+.album input, .album select { color: var(--text); }
 
 #wave { margin: 4px 0 8px; touch-action: pan-x; }
 #wave ::part(region-handle-left), #wave ::part(region-handle-right) {

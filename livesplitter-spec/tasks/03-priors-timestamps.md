@@ -35,6 +35,13 @@ Put this in `concert_splitter/priors/timestamps.py`, with one entry point: `prio
 - **Bare names:** `parse_title` takes an artist from a title only when the title has some structure: an "@"/"live at" marker, a " - " style separator, or a date.
   - A bare name like `show.flac` or "Daft Punk" leaves the artist unset, so export files it under "Unknown Artist" instead of `show/show/`.
   - Tags or a job override can still supply the artist.
+  - The separator counts even when everything after it is noise, as in "Artist - Full Performance".
+- **Sessions:** "Live on X" (`Artist - Full Performance (Live on KEXP)`) names the station or show as the venue. "Live on stage" and "live on tour" don't count.
+- **Intro:** the marker that introduced the place becomes `venue_intro`: "Live at", "Live from", "Live in" or "Live on", capitalized like that. "@" counts as "Live at". It is merged like the other fields, so an overridden venue keeps the title's intro.
+- **Description date:** the description dates the show in two cases:
+  - a dateline that opens it;
+  - a date on the same line within 80 characters after "recorded", "filmed", "taped" or "captured" (`Recorded March 17, 2019.`).
+  Other dates in the prose are ignored, and the upload date is never used.
 
 **Addendum — setlists without timestamps:** when no timed list qualifies, a plain list under
 a "Set list" / "Setlist" / "Track list" / "Songs performed" heading in the description becomes

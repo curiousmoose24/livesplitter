@@ -136,6 +136,9 @@ test("naming an unlabeled song drops the chip; kind and album fields", () => {
   assert.throws(() => setKind(p, 1, "noise"));
   p = setAlbum(p, { artist: "  ", venue: "The Fillmore", date: "2024-05-17" });
   assert.deepEqual([p.priors.artist, p.priors.venue, p.priors.date], [null, "The Fillmore", "2024-05-17"]);
+  p = setAlbum(p, { venue_intro: "Live at" });
+  assert.equal(p.priors.venue_intro, "Live at");
+  assert.equal(setAlbum(p, { venue_intro: "" }).priors.venue_intro, null);
   assert.deepEqual(setlistTitles(p), ["Opener", "Banter", "Middle", "Closer"]);
 });
 
