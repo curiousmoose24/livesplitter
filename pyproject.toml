@@ -28,6 +28,8 @@ dependencies = [
 cs = "concert_splitter.service.cli:app"
 
 [project.optional-dependencies]
+# Banter detection (task 13). In the image; checked by `cs check` on the GTX 1080.
+whisper = ["faster-whisper>=1.2"]
 dev = [
     "httpx>=0.27",
     "pytest>=8.0",

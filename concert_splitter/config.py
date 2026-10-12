@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
-from pydantic import Field, SecretStr
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Fixed hop of the shared frame grid (10 frames/s). Deliberately a constant, not a
@@ -120,6 +120,12 @@ class Settings(BaseSettings):
 
     # Hardware
     device: Device = "auto"
+
+    @field_validator("setlistfm_api_key", mode="before")
+    @classmethod
+    def _blank_key_is_unset(cls, value: Any) -> Any:
+        # Compose passes an unset ${SETLISTFM_API_KEY} as "": that means no key.
+        return None if isinstance(value, str) and not value.strip() else value
 
     @property
     def frame_hop_s(self) -> float:

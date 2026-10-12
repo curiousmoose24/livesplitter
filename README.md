@@ -64,6 +64,49 @@ list page is saved in `config_dir/settings.json` and wins over
 reverse proxy, and never publish port 8765 directly. If they must be reachable from
 outside, put them behind the proxy's SSO (e.g. Authelia or Authentik forward auth).
 
+## Docker
+
+One image (`docker/Dockerfile`): Python 3.14, torch 2.14.1+cu126, ffmpeg, flac, deno
+(for yt-dlp's YouTube support) and faster-whisper. It takes about 13 GB on disk, mostly CUDA
+libraries. It runs on the GPU when one is passed through and on the CPU otherwise. Model
+weights are not in the image; they download to `/config/models` on first use.
+
+Host requirements: the NVIDIA driver and `nvidia-container-toolkit`
+(`sudo nvidia-ctk runtime configure --runtime=docker && sudo systemctl restart docker`).
+
+```sh
+# media folders first, owned by PUID:PGID (Docker would create them as root)
+install -d -o 1000 -g 1000 /srv/music/concert-inbox /srv/music/concert-staging
+cd docker && cp .env.example .env    # add the setlist.fm API key
+docker compose up -d --build
+docker logs concert-splitter | grep '"compute"'   # "device": "cuda", "capability": "sm_61"
+docker exec concert-splitter cs check            # JSON report; exit 1 if the GPU is unusable
+```
+
+- **Volumes:** `/config` holds `jobs.db`, model weights, caches and logs; keep it on the
+  SSD. `/work` is scratch: it holds the analysis WAV, YouTube downloads and the review
+  previews, so give it a few GB. It can be a tmpfs (`tmpfs: - /work:size=8g`) if RAM
+  allows. `/input` is the watch folder; `/output` is the library or a staging folder.
+- **User:** the entrypoint runs the service as `PUID:PGID` (default 1000:1000), so the
+  albums it writes are owned by them. It only chowns `/config` and `/work`, never the
+  media volumes. `UMASK` defaults to 022.
+- **yt-dlp** is upgraded at every start (`CS_UPDATE_YTDLP=true`). Offline, it keeps the
+  installed version.
+- **GPU check:** the build fails if torch has no kernels that run on sm_61 (`cs check
+  --build`). Newer CUDA builds drop Pascal, so test before raising `TORCH_VERSION`
+  or `TORCH_INDEX`. Without the `deploy:` GPU block, the log shows `"device": "cpu"`
+  and jobs still complete, more slowly. For a CPU-only host, build with
+  `--build-arg TORCH_INDEX=https://download.pytorch.org/whl/cpu --build-arg REQUIRE_SM61=false`.
+- **Watchtower** skips the container (label in `compose.yml`): the image is built
+  locally. Rebuild it after `git pull` with `docker compose up -d --build`.
+- **Firewall:** ports published by Docker bypass UFW (Docker writes its own iptables
+  rules), so a UFW rule alone does not keep 8765 off the internet. Bind the port to the
+  LAN or tailnet address in `compose.yml`, e.g. `"192.168.1.10:8765:8765"` or
+  `"100.x.y.z:8765:8765"`, or to `127.0.0.1` when the reverse proxy runs on this host.
+  Then allow it in UFW for the LAN or tailnet only, e.g.
+  `sudo ufw allow from 192.168.1.0/24 to any port 8765 proto tcp` and
+  `sudo ufw allow in on tailscale0 to any port 8765 proto tcp`.
+
 ## Output and beets
 
 Albums are written to `output_dir/<Artist>/<YYYY-MM-DD> - <Venue>/<NN> - <Title>.<ext>`,

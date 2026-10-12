@@ -60,3 +60,33 @@ Put this in `docker/`.
 - `docker compose up` starts the service, and `/health` returns OK.
 - With the GPU passed through, the logs show `device=cuda` and the sm_61 check passes. Without it, the logs show `device=cpu` and jobs still complete.
 - Output files are owned by `PUID:PGID`.
+
+## Implementation notes
+- **Files:** `docker/Dockerfile`, `docker/compose.yml`, `docker/entrypoint.sh`, `docker/healthcheck.py`, `docker/.env.example`, `.dockerignore`, and the README "Docker" section.
+- **Base image:** `python:3.14.7-slim-trixie`, with Debian's ffmpeg/flac and gosu. Deno comes from `denoland/deno:bin-2.9.7`; yt-dlp needs a JS runtime for YouTube.
+- **Torch:** pinned to `torch==2.14.1` from the cu126 index. It ships sm_50–sm_90 kernels; sm_60 code runs on sm_61.
+  - `cs check --build` runs in the build stage and fails the build if no kernel or PTX runs on sm_61.
+  - The check reads `torch._C._cuda_getArchFlags()`, so it needs no GPU.
+  - CPU-only image: `--build-arg TORCH_INDEX=https://download.pytorch.org/whl/cpu --build-arg REQUIRE_SM61=false`.
+- **faster-whisper:** the `whisper` extra (CTranslate2 4.8.2) is installed now, so task 13 needs no image change.
+  - It uses torch's cuBLAS/cuDNN wheels via `LD_LIBRARY_PATH`. That path hard-codes `python3.14`.
+  - On the GTX 1080, CTranslate2 offers `float32`, `int8` and `int8_float32`; there is no float16 on Pascal.
+- **`cs check` at runtime:**
+  - Prints the compute report as JSON: device, archs, capability, CTranslate2 compute types.
+  - Exits 1 if a GPU is present but unusable, by torch or by CTranslate2.
+  - `cs serve` logs the same report at start, as the `compute` message.
+- **Entrypoint (runs as root):**
+  - Upgrades `yt-dlp[default]` when `CS_UPDATE_YTDLP=true` (20 s timeout, tolerates being offline).
+  - Remaps `app` to `PUID`/`PGID`.
+  - Chowns only `/config` and `/work`, and only when their top-level owner differs. The media volumes are never touched.
+  - Applies `UMASK` (default 022), then execs `gosu app`. With compose `user:` it skips the remap.
+- **Health check:** `/health` must report status ok with both the worker and the watcher alive.
+- **Compose:**
+  - `CS_SETLISTFM_API_KEY=${SETLISTFM_API_KEY:-}`; a blank key is treated as unset in `config.py`.
+  - The Watchtower label disables updates, because the image is built locally.
+- **Build:** this host's Docker has no buildx, so the Dockerfile avoids BuildKit-only features such as cache mounts.
+- **Image size:** 4.35 GB compressed, 12.8 GB on disk; almost all of it is the CUDA wheels.
+- **Verified on the GTX 1080 host:**
+  - With the GPU: `/health` ok; compose health `healthy`; `device=cuda`, `sm_61`; `whisper_problem: null`.
+  - Ownership: with `PUID`/`PGID=1001`, the exported FLACs, cue and plan were owned by 1001:1001, and the source moved untouched to `.done/`.
+  - Without the GPU: `device=cpu`, and a 797 s synthetic show split and exported in 3 min 14 s.

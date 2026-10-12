@@ -1,0 +1,36 @@
+# Concert Splitter. From this folder: `docker compose up -d --build`.
+# To run it from ~/docker/concert-splitter/ instead, copy this file there and point
+# build.context at the repo (e.g. ~/docker/livesplitter).
+services:
+  concert-splitter:
+    image: concert-splitter:latest
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    container_name: concert-splitter
+    restart: unless-stopped
+    environment:
+      - PUID=1000
+      - PGID=1000
+      - TZ=UTC
+      - CS_DEVICE=auto              # cuda when the GPU is passed through, else cpu
+      - CS_GAP_POLICY=to_previous
+      - CS_UPDATE_YTDLP=true        # upgrade yt-dlp at every start
+      - CS_SETLISTFM_API_KEY=${SETLISTFM_API_KEY:-}
+      - CS_MUSICBRAINZ_USER_AGENT=concert-splitter/0.1 ( you@example.com )
+    volumes:
+      - ./config:/config            # SSD: jobs.db, model weights, caches, logs
+      - ./work:/work                # SSD scratch (or tmpfs, see the README)
+      - /srv/music/concert-inbox:/input
+      - /srv/music/concert-staging:/output
+    ports:
+      - "8765:8765"                 # no auth: LAN/tailnet only (UFW), see the README
+    labels:
+      - com.centurylinklabs.watchtower.enable=false  # built locally, nothing to pull
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]

@@ -38,3 +38,10 @@ def test_invalid_literal_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("CS_GAP_POLICY", "nope")
     with pytest.raises(ValueError):
         Settings()
+
+
+def test_blank_setlistfm_key_means_none(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("CS_SETLISTFM_API_KEY", "")
+    assert Settings().setlistfm_api_key is None
+    monkeypatch.setenv("CS_SETLISTFM_API_KEY", "abc")
+    assert Settings().setlistfm_api_key.get_secret_value() == "abc"

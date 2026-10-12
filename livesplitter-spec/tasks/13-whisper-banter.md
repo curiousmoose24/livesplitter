@@ -9,6 +9,7 @@ Put this in `concert_splitter/signals/banter.py`.
 1. **Choosing what to transcribe.** Transcribe only speech-heavy stretches: regions where task 05's `speech > 0.5` for at least 2 s, padded by 1 s on each side. Never run Whisper on the whole concert, because it is slow and hallucinates over music.
 2. **Transcription.**
    - Use faster-whisper with `small` or `medium` as a config value, on CUDA if available.
+   - Already in the image (task 12): the `whisper` extra and CTranslate2's cuBLAS/cuDNN via `LD_LIBRARY_PATH`. On the GTX 1080 use `compute_type="int8_float32"` or `"float32"`; Pascal has no float16. `signals.device.whisper_problem()` says why CUDA is unusable.
    - Use VAD filtering.
    - Use word timestamps.
 3. **Emitted signals:**

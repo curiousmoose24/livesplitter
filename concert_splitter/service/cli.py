@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import json
 import logging
 import re
 from pathlib import Path
@@ -28,6 +29,7 @@ from concert_splitter.service import prefs
 from concert_splitter.service.store import JobStore
 from concert_splitter.service.watch import DONE_DIR, FAILED_DIR
 from concert_splitter.service.worker import confident_enough
+from concert_splitter.signals import device as dev
 
 app = typer.Typer(help="Split concert recordings into tagged songs.", no_args_is_help=True)
 log = logging.getLogger(__name__)
@@ -135,12 +137,51 @@ def serve(
 
     setup_logging()
     settings = Settings()
+    try:  # "device=cuda" (or why not) in the log at every start
+        log.info("compute", extra=dev.report(settings.device))
+    except Exception:
+        log.exception("could not check the compute device")
     uvicorn.run(
         create_app(settings),
         host=host or settings.api_host,
         port=port or settings.api_port,
         log_config=None,  # keep the JSON logging
     )
+
+
+@app.command()
+def check(
+    build: Annotated[
+        bool, typer.Option("--build", help="no GPU here: check the compiled architectures only")
+    ] = False,
+) -> None:
+    """Check that torch (and faster-whisper) can run on the GTX 1080 (sm_61).
+
+    Prints a JSON report. Fails when the build has no sm_61 kernels (``--build``), or
+    when a GPU is present but can't be used.
+    """
+    if build:  # at image build time: no GPU, no settings
+        archs = dev.build_archs()
+        info: dict[str, object] = {
+            "torch_archs": archs,
+            "runs_on_sm_61": dev.runs_on(archs, dev.PASCAL),
+        }
+        try:
+            import ctranslate2
+
+            info["ctranslate2"] = ctranslate2.__version__
+        except ImportError:
+            info["ctranslate2"] = None
+        ok = bool(info["runs_on_sm_61"])
+    else:
+        info = dev.report(Settings().device)
+        gpu = info["cuda_problem"] != dev.NO_DEVICE
+        ok = info["cuda_problem"] in (None, dev.NO_DEVICE) and not (
+            gpu and info.get("ctranslate2") and info.get("whisper_problem")
+        )
+    typer.echo(json.dumps(info, indent=2))
+    if not ok:
+        raise typer.Exit(1)
 
 
 # --- resplit helpers ---------------------------------------------------------------------

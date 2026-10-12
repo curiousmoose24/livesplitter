@@ -1,0 +1,8 @@
+# The build only needs pyproject.toml, README.md and concert_splitter/.
+*
+!pyproject.toml
+!README.md
+!concert_splitter/
+!docker/entrypoint.sh
+!docker/healthcheck.py
+**/__pycache__
