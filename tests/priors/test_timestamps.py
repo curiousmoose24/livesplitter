@@ -304,7 +304,9 @@ TITLES = [
         "The National @ Haldern Pop, Rees 08.08.2014 [4K]",
         "The National", dt.date(2014, 8, 8), "Haldern Pop", "Rees",
     ),
-    ("Daft Punk", "Daft Punk", None, None, None),
+    ("Daft Punk", None, None, None, None),  # a bare name is not evidence of an artist
+    ("show", None, None, None, None),
+    ("Phish 1997-11-22", "Phish", dt.date(1997, 11, 22), None, None),
     (
         "R.E.M. - Live at the Olympia, Dublin 2007",
         "R.E.M.", None, "the Olympia", "Dublin",

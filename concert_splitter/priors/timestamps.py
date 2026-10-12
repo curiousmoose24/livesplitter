@@ -357,7 +357,9 @@ def parse_title(title: str | None) -> TitleInfo:
 
     parts = [p for p in (_tidy(x) for x in _SEP_RE.split(s)) if p]
     parts = [p for p in parts if not re.fullmatch(r"(?:live|in concert|(?:19|20)\d{2})", p, re.I)]
-    if parts:
+    # A bare name ("show.flac", "Daft Punk") is no evidence of an artist: export files it
+    # under "Unknown Artist" rather than guess. A separator or a date makes it a title.
+    if parts and (len(parts) > 1 or date):
         info.artist = _tidy(re.sub(r"\s+live$", "", parts[0], flags=re.I))
     # Taper style "Artist - Venue, City": only trust a bare segment when it has a comma.
     if len(parts) > 1 and "," in parts[1]:
