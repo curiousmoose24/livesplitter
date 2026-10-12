@@ -197,6 +197,7 @@ def _find_source(
 ) -> AudioAssets:
     """The original recording: --source, the job store, or the input folders by name."""
     meta: dict[str, object] = {}
+    duration: float | None = None
     path: Path | None = given.expanduser().resolve() if given else None
     if path is None and job_id:
         db = settings.config_dir / "jobs.db"
@@ -205,6 +206,9 @@ def _find_source(
             meta = dict(record.assets.source_meta)
             if record.assets.source_audio.is_file():
                 path = record.assets.source_audio
+                # the decoded length the plan was made on: container durations can be
+                # minutes off (VBR MP3 without a Xing header)
+                duration = record.assets.duration_s
     if path is None and cue_name:
         for folder in (settings.input_dir, settings.input_dir / DONE_DIR,
                        settings.input_dir / FAILED_DIR):  # fmt: skip
@@ -213,7 +217,7 @@ def _find_source(
                 break
     if path is None or not path.is_file():
         raise typer.BadParameter("the original recording was not found: pass --source")
-    duration = duration_of(probe(path))
+    duration = duration or duration_of(probe(path))
     if duration is None:
         raise typer.BadParameter(f"could not read the duration of {path}")
     meta.setdefault("source", str(path))

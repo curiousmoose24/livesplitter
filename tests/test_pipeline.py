@@ -65,3 +65,12 @@ def test_json_formatter_includes_extra_fields() -> None:
     assert payload["msg"] == "stage done"
     assert payload["stage"] == "ingest"
     assert payload["elapsed_s"] == 1.5
+
+
+def test_json_formatter_drops_uvicorn_color_copies() -> None:
+    record = logging.makeLogRecord(
+        {"name": "uvicorn.error", "levelname": "INFO", "msg": "Started server process [%d]",
+         "args": (1,), "color_message": "Started server process [\x1b[36m%d\x1b[0m]"}
+    )  # fmt: skip
+    payload = json.loads(JsonFormatter().format(record))
+    assert payload["msg"] == "Started server process [1]" and "color_message" not in payload

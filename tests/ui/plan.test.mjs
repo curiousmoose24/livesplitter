@@ -5,6 +5,7 @@ import { test } from "node:test";
 
 import {
   BY_HAND,
+  FROM_BANTER,
   MIN_SEGMENT_S,
   clock,
   confidenceLevel,
@@ -136,6 +137,15 @@ test("naming an unlabeled song drops the chip; kind and album fields", () => {
   p = setAlbum(p, { artist: "  ", venue: "The Fillmore", date: "2024-05-17" });
   assert.deepEqual([p.priors.artist, p.priors.venue, p.priors.date], [null, "The Fillmore", "2024-05-17"]);
   assert.deepEqual(setlistTitles(p), ["Opener", "Banter", "Middle", "Closer"]);
+});
+
+test("a title heard in banter keeps counting 0.75 through edits, until renamed", () => {
+  const p0 = plan();
+  p0.segments[2].reasons = [FROM_BANTER];
+  let p = moveCut(p0, 1, 170); // any edit renormalizes every segment
+  assert.equal(p.segments[2].confidence, 0.3 * 0.75); // min(0.6, 0.3) x 0.75
+  p = setTitle(p, 2, "Typed By Hand");
+  assert.deepEqual([p.segments[2].reasons, p.segments[2].confidence], [[], 0.3]);
 });
 
 test("validate catches broken plans", () => {

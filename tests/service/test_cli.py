@@ -131,3 +131,18 @@ def test_plan_from_our_cue_sheet_round_trips() -> None:
     assert back.segments[-1].end_s == 30.0
     assert back.priors == Priors(artist="The Band", date=dt.date(2024, 5, 17),
                                  venue="The Fillmore", city="San Francisco")  # fmt: skip
+
+
+def test_resplit_uses_the_decoded_length_the_plan_was_made_on(env: Settings) -> None:
+    """Container durations can be minutes off (VBR MP3): the job store has the real one."""
+    from concert_splitter.models import AudioAssets, Job, SourceKind
+    from concert_splitter.service.cli import _find_source
+    from concert_splitter.service.store import JobRecord, JobStore
+
+    src = media(env.input_dir)
+    assets = AudioAssets(analysis_wav=src, source_audio=src, source_codec="flac",
+                         duration_s=123.456)  # fmt: skip
+    job = Job(source=str(src), kind=SourceKind.audio_file)
+    JobStore.for_config(env.config_dir).add(JobRecord(job=job, assets=assets))
+    assert _find_source(job.id, None, None, env).duration_s == 123.456
+    assert _find_source(None, None, src, env).duration_s != 123.456  # --source: probed

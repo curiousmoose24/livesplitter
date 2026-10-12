@@ -1,7 +1,7 @@
 """The review UI: two static pages served by the API app, plus the media they load.
 
 ``/`` lists the jobs, ``/review/{id}`` edits one. No build step: plain HTML and ES
-modules in ``static/``, wavesurfer.js from a CDN. Everything else goes through the
+modules in ``static/``, with wavesurfer.js vendored there. Everything else goes through the
 JSON API (``/jobs``, ``/settings``).
 """
 

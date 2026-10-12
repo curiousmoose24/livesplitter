@@ -489,6 +489,10 @@ def silence_mask(spans: list[tuple[float, float]], n_frames: int) -> np.ndarray:
     """1 for grid frames whose center lies inside a silence."""
     centers = (np.arange(n_frames) + 0.5) * FRAME_HOP_S
     mask = np.zeros(n_frames, dtype=np.float32)
-    for start, end in spans:
-        mask[(centers >= start) & (centers < end)] = 1.0
+    if spans:  # sorted, disjoint spans: index ranges instead of a pass per span
+        starts, ends = np.array(spans, dtype=np.float64).T
+        lo = np.searchsorted(centers, starts, side="left")
+        hi = np.searchsorted(centers, ends, side="left")
+        for a, b in zip(lo, hi, strict=True):
+            mask[a:b] = 1.0
     return mask

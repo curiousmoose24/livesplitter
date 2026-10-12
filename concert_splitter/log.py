@@ -10,7 +10,13 @@ from contextlib import contextmanager
 from typing import Any
 
 # Attributes every LogRecord has; anything else came from ``extra=`` and is emitted.
-_STANDARD_ATTRS = set(vars(logging.makeLogRecord({}))) | {"message", "asctime", "taskName"}
+# ``color_message``: uvicorn's copy of its message with terminal colour codes.
+_STANDARD_ATTRS = set(vars(logging.makeLogRecord({}))) | {
+    "message",
+    "asctime",
+    "taskName",
+    "color_message",
+}
 
 
 class JsonFormatter(logging.Formatter):

@@ -37,6 +37,20 @@ CREATE INDEX IF NOT EXISTS jobs_source ON jobs (source);
 """
 
 
+_SUMMARY_SQL = """
+SELECT id, status, source, pending, created_at,
+       json_extract(record, '$.job.kind') AS kind,
+       json_extract(record, '$.updated_at') AS updated_at,
+       json_extract(record, '$.error') AS error,
+       json_extract(record, '$.plan.priors.artist') AS artist,
+       json_extract(record, '$.plan.priors.date') AS date,
+       coalesce(json_array_length(record, '$.plan.segments'), 0) AS n_segments,
+       (SELECT min(json_extract(b.value, '$.confidence'))
+          FROM json_each(record, '$.plan.boundaries') AS b) AS min_confidence
+FROM jobs ORDER BY created_at DESC
+"""
+
+
 class Conflict(Exception):
     """A conditional write found the job in a state that forbids it (e.g. running)."""
 
@@ -124,6 +138,18 @@ class JobStore:
         with self._lock:
             rows = self._db.execute("SELECT record FROM jobs ORDER BY created_at DESC").fetchall()
         return [JobRecord.model_validate_json(r[0]) for r in rows]
+
+    def summaries(self) -> list[dict[str, Any]]:
+        """Newest first: just what the job list shows, read with SQLite's JSON functions.
+
+        The list page polls this; validating every full record (plans, and source
+        metadata with up to hundreds of comments) each time would not scale.
+        """
+        with self._lock:
+            cur = self._db.execute(_SUMMARY_SQL)
+            names = [d[0] for d in cur.description]
+            rows = cur.fetchall()
+        return [dict(zip(names, row, strict=True)) for row in rows]
 
     def next_pending(self) -> JobRecord | None:
         """The oldest job the worker should run: queued, or with an export requested."""

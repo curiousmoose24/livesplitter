@@ -151,8 +151,9 @@ class Service:
     def __init__(self, settings: Settings, store: JobStore | None = None) -> None:
         self.settings = prefs.apply_saved(settings)
         self.store = store or JobStore.for_config(settings.config_dir)
-        self.worker = Worker(self.store, settings)
-        self.watcher = Watcher(self.store, settings, on_job=self.worker.wake)
+        # one shared Settings: a saved UI setting (prefs.save) reaches the worker at once
+        self.worker = Worker(self.store, self.settings)
+        self.watcher = Watcher(self.store, self.settings, on_job=self.worker.wake)
 
     def start(self) -> None:
         joblog.install(self.settings.config_dir)
@@ -227,7 +228,7 @@ def create_app(settings: Settings | None = None, service: Service | None = None,
 
     @app.get("/jobs")
     def list_jobs() -> list[JobSummary]:
-        return [JobSummary.of(r) for r in store.list()]
+        return [JobSummary.model_validate(row) for row in store.summaries()]
 
     @app.get("/jobs/{job_id}")
     def get_job(job_id: str) -> JobDetail:

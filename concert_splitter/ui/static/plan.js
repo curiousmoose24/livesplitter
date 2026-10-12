@@ -8,8 +8,11 @@
 
 export const MIN_SEGMENT_S = 1.0; // a cut can't be dragged closer than this to another
 export const UNLABELED = "unlabeled";
+export const FROM_BANTER = "title from banter"; // the band announced it (task 13)
 export const BY_HAND = "set by hand";
-const UNLABELED_FACTOR = 0.5; // as decide/segments.py: "Track NN" songs count half
+// As decide/segments.py: "Track NN" songs count half, titles heard in banter 0.75.
+const UNLABELED_FACTOR = 0.5;
+const BANTER_TITLE_FACTOR = 0.75;
 
 const AUTO_TITLE = /^Track \d+$/; // the "Track NN" names unlabeled songs get
 const round = (t) => Math.round(t * 1000) / 1000; // ms: plenty, and exact ties
@@ -17,6 +20,15 @@ const copy = (plan) => structuredClone(plan);
 
 export function isUnlabeled(segment) {
   return segment.kind === "song" && (segment.reasons || []).includes(UNLABELED);
+}
+
+export function isFromBanter(segment) {
+  return segment.kind === "song" && (segment.reasons || []).includes(FROM_BANTER);
+}
+
+function titleFactor(segment) {
+  if (isUnlabeled(segment)) return UNLABELED_FACTOR;
+  return isFromBanter(segment) ? BANTER_TITLE_FACTOR : 1;
 }
 
 export function cutTimes(plan) {
@@ -37,7 +49,7 @@ function normalize(plan) {
     s.index = i;
     if (s.kind === "song") song += 1;
     if (isUnlabeled(s) && AUTO_TITLE.test(s.title)) s.title = `Track ${String(song).padStart(2, "0")}`;
-    s.confidence = Math.min(conf[i], conf[i + 1]) * (isUnlabeled(s) ? UNLABELED_FACTOR : 1);
+    s.confidence = Math.min(conf[i], conf[i + 1]) * titleFactor(s);
   });
   return plan;
 }
@@ -102,7 +114,7 @@ export function setTitle(plan, i, title) {
   const out = copy(plan);
   const seg = out.segments[i];
   seg.title = title;
-  seg.reasons = (seg.reasons || []).filter((r) => r !== UNLABELED); // named now
+  seg.reasons = (seg.reasons || []).filter((r) => r !== UNLABELED && r !== FROM_BANTER); // by hand now
   return normalize(out);
 }
 

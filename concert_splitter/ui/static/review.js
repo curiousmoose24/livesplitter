@@ -9,6 +9,7 @@ import {
   clock,
   confidenceLevel,
   cutTimes,
+  isFromBanter,
   isUnlabeled,
   mergeWithNext,
   moveCut,
@@ -332,6 +333,9 @@ function segmentRow(s, i, n) {
         { class: "meta" },
         el("span", {}, `${clock(s.start_s)}–${clock(s.end_s)} (${clock(s.end_s - s.start_s)})`),
         isUnlabeled(s) && el("span", { class: "chip unlabeled" }, "Unlabeled"),
+        isFromBanter(s) &&
+          el("span", { class: "chip unlabeled", title: "the band announced it: check it" },
+             "From banter"), // prettier-ignore
       ),
     ),
     kind,

@@ -54,6 +54,26 @@ def test_store_round_trip_and_queue_order(store: JobStore) -> None:
         store.update("nope", JobStatus.done)
 
 
+def test_list_summaries_from_sql_match_the_records(store: JobStore) -> None:
+    import datetime as dt
+
+    from concert_splitter.service.api import JobSummary
+
+    jobs = [_job(f"/i/{n}.flac") for n in range(4)]
+    for job in jobs:
+        store.add(JobRecord(job=job))
+    plan = plan_for(jobs[1]).model_copy(
+        update={"priors": Priors(artist="Them", date=dt.date(2024, 5, 17))}
+    )
+    store.update(jobs[1].id, JobStatus.awaiting_review, plan=plan, export_requested=True)
+    store.update(jobs[2].id, JobStatus.failed, error="ffmpeg exited with 1")
+    no_cuts = plan_for(jobs[3]).model_copy(update={"boundaries": []})
+    store.update(jobs[3].id, JobStatus.done, plan=no_cuts)
+    from_sql = [JobSummary.model_validate(row) for row in store.summaries()]
+    assert from_sql == [JobSummary.of(r) for r in store.list()]
+    assert {s.min_confidence for s in from_sql} == {None, 0.9}
+
+
 def test_store_survives_reopening(settings: Settings) -> None:
     a = JobStore.for_config(settings.config_dir)
     job = _job()
