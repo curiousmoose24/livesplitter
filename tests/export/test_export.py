@@ -188,6 +188,57 @@ def test_exact_lossy_cuts_reencode_at_the_source_bitrate(tmp_path: Path) -> None
     assert sum(durations) == pytest.approx(a.duration_s, abs=0.001)
 
 
+# --- a chosen export format --------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("fmt", "kbps", "ext", "codec", "rate"),
+    [
+        ("mp3", 256, ".mp3", "mp3", 44100),
+        ("opus", None, ".opus", "opus", 48000),  # libopus: 44.1 kHz is resampled to 48 kHz
+        ("aac", 160, ".m4a", "aac", 44100),
+        ("vorbis", None, ".ogg", "vorbis", 44100),
+    ],
+)
+def test_a_lossless_source_exports_in_the_chosen_format(
+    tmp_path: Path, fmt: str, kbps: int | None, ext: str, codec: str, rate: int
+) -> None:
+    src = source(tmp_path, "show.flac", "-c:a", "flac")
+    a = assets_for(src)
+    s = settings(tmp_path, export_format=fmt, export_bitrate_kbps=kbps)
+    tracks = ex.export(plan_for(a.duration_s, CUTS, TITLES), a, s)
+    assert [t.suffix for t in tracks] == [ext] * 3
+    for t in tracks:
+        stream = probe_json(t, "stream=codec_name,sample_rate")["streams"][0]
+        assert (stream["codec_name"], int(stream["sample_rate"])) == (codec, rate)
+        assert _tags_of(t)["title"]  # tagged like any export
+    if fmt == "mp3":  # MP3 says its bitrate; a gapless decoder trims delay and padding
+        assert int(probe_json(tracks[0], "stream=bit_rate")["streams"][0]["bit_rate"]) == 256000
+        durations = [len(decode(t, "f32le")) / 8 / 44100 for t in tracks]
+        assert durations[0] == pytest.approx(7.3, abs=0.001)
+        assert sum(durations) == pytest.approx(a.duration_s, abs=0.001)
+
+
+def test_a_lossy_source_can_export_as_flac(tmp_path: Path) -> None:
+    src = source(tmp_path, "show.mp3", "-c:a", "libmp3lame", "-b:a", "128k")
+    a = assets_for(src)
+    tracks = ex.export(plan_for(a.duration_s, CUTS, TITLES), a,
+                       settings(tmp_path, export_format="flac"))  # fmt: skip
+    assert [t.suffix for t in tracks] == [".flac"] * 3
+    durations = [len(decode(t, "f32le")) / 8 / 44100 for t in tracks]
+    assert durations[0] == pytest.approx(7.3, abs=0.001)  # sample-exact, unlike a copy
+
+
+def test_the_source_format_is_cut_as_it_is(tmp_path: Path) -> None:
+    src = source(tmp_path, "show.mp3", "-c:a", "libmp3lame", "-b:a", "128k")
+    a = assets_for(src)
+    cut = cutmod.plan_cut(src, a.duration_s, False, "mp3", 320)
+    assert (cut.mode, cut.encoder) == ("copy", "copy")  # no needless re-encode at 320
+    flac = source(tmp_path, "show.flac", "-c:a", "flac")
+    assert cutmod.plan_cut(flac, a.duration_s, False, "flac").encoder == "flac"
+    assert cutmod.plan_cut(flac, a.duration_s, False, "opus").bitrate == 128000  # default
+
+
 def test_cuts_too_close_for_a_copy_fall_back_to_exact_cuts(tmp_path: Path) -> None:
     src = source(tmp_path, "show.mp3", "-c:a", "libmp3lame", "-b:a", "128k")
     a = assets_for(src)

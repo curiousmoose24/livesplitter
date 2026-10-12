@@ -4,6 +4,10 @@ import WaveSurfer from "./vendor/wavesurfer-7.12.12/wavesurfer.esm.js";
 import RegionsPlugin from "./vendor/wavesurfer-7.12.12/regions.esm.js";
 
 import { busy, el, get, post, statusText } from "./api.js";
+import { showFiles } from "./files.js";
+import { setupFormat } from "./format.js";
+import { setupOutput } from "./output.js";
+import { progressView } from "./progress.js";
 import {
   MIN_SEGMENT_S,
   clock,
@@ -22,7 +26,7 @@ import {
   validate,
 } from "./plan.js";
 
-const POLL_MS = 2500;
+const POLL_MS = 1500; // while the job runs: its progress reads as live
 const CHECK_S = 5; // "check cut" plays this much either side
 const COLORS = {
   high: "rgba(46, 158, 91, 0.22)",
@@ -67,6 +71,9 @@ function showJob() {
   document.title = `${title} – Concert Splitter`;
   $("status").textContent = statusText(job);
   $("status").className = `chip status-${job.status}`;
+  $("progress").hidden = !job.progress;
+  if (job.progress && $("message").textContent.startsWith("Waiting")) say("");
+  $("progress").replaceChildren(...(job.progress ? [progressView(job.progress)] : []));
   $("editor").disabled = busy(job) || plan === null;
   $("export").disabled = job.plan === null;
 }
@@ -431,6 +438,8 @@ async function rerun() {
 $("save").addEventListener("click", save);
 $("export").addEventListener("click", exportJob);
 $("rerun").addEventListener("click", rerun);
+setupOutput(say);
+setupFormat(say);
 
 window.addEventListener("beforeunload", (e) => {
   if (isDirty()) e.preventDefault();
@@ -446,6 +455,7 @@ async function refresh() {
   if (job.plan && (plan === null || reanalyzed)) setPlan(job.plan);
   showJob();
   if (finished || before === null) {
+    showFiles(jobId).catch((e) => say(`File details unavailable: ${e.message}`, true));
     if (job.status === "failed") say(`Failed: ${job.error}`, true);
     else if (job.status === "done" && job.album_dir) {
       say(`Exported ${job.tracks.length} tracks to ${job.album_dir}.`);
@@ -474,7 +484,7 @@ async function poll() {
 refresh()
   .then(() => {
     if (busy(job)) {
-      say(`Working (${statusText(job)})…`);
+      if (!job.progress) say(`Waiting for the worker (${statusText(job)})…`);
       poll();
     } else if (!job.plan) say("No plan yet.");
   })

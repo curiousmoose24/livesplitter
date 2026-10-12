@@ -19,6 +19,7 @@ import time
 import uuid
 from pathlib import Path
 
+from concert_splitter import progress
 from concert_splitter.config import Settings
 from concert_splitter.export.cut import CutPlan, cut_tracks, plan_cut
 from concert_splitter.export.layout import (
@@ -58,7 +59,8 @@ def export(
     check_plan(plan, assets.duration_s)
     album = _album(plan, assets)
     try:
-        cut = plan_cut(assets.source_audio, assets.duration_s, settings.exact_lossy_cuts)
+        cut = plan_cut(assets.source_audio, assets.duration_s, settings.exact_lossy_cuts,
+                       settings.export_format, settings.export_bitrate_kbps)  # fmt: skip
     except IngestError as e:
         raise ExportError(str(e)) from e
 
@@ -72,6 +74,7 @@ def export(
     try:
         tmp.chmod(0o755)
         names, cut = _write_album(plan, assets, settings, album, cut, tmp)
+        progress.step(f"Moving the album into {artist_dir.name}/")
         final = _move_into_place(tmp, target, overwrite)
     except BaseException:
         shutil.rmtree(tmp, ignore_errors=True)
@@ -131,6 +134,8 @@ def _write_album(
 ) -> tuple[list[str], CutPlan]:
     segs = plan.segments
     names = [track_name(s, len(segs), cut.ext) for s in segs]
+    how = "stream copy, no re-encode" if cut.mode == "copy" else f"encoding to {cut.encoder}"
+    progress.step(f"Cutting {len(segs)} tracks from the source ({how})")
     try:
         cut = cut_tracks(assets.source_audio, cut, [s.start_s for s in segs[1:]],
                          [folder / n for n in names], segs[-1].end_s)  # fmt: skip
@@ -141,7 +146,9 @@ def _write_album(
     mbids = mbid_for(plan)
     meta = assets.source_meta
     comment = meta.get("webpage_url") or Path(str(meta.get("source") or assets.source_audio)).name
+    progress.step("Writing tags and cover art")
     for s, name in zip(segs, names, strict=True):
+        progress.advance(s.index, len(segs), "tracks")
         tags = TrackTags(
             artist=album.artist,
             album=album.title,

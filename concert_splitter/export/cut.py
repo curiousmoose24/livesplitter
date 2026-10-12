@@ -10,6 +10,9 @@ Two ways, both in a single ffmpeg pass over the source:
   lossless, or the source codec at the source bitrate. Codecs without a taggable
   audio container (AC-3, DTS, ...) also go to FLAC: lossless from their decode.
 
+``export_format`` other than "original" (and other than the source's codec) always cuts
+exactly, encoding each track once in that format: that encode is the only one.
+
 Positions are in samples counted from the first decoded sample (``asetpts=N/SR/TB``),
 the same timeline as the analysis WAV, so a source that starts at a non-zero timestamp
 or has timestamp gaps still cuts where the plan says.
@@ -64,8 +67,17 @@ class CutPlan:
     segment_format: str | None = None
 
 
-def plan_cut(source: Path, analysis_duration_s: float, exact_lossy: bool) -> CutPlan:
-    """Choose copy or exact cutting for ``source``."""
+def plan_cut(
+    source: Path,
+    analysis_duration_s: float,
+    exact_lossy: bool,
+    fmt: str = "original",
+    bitrate_kbps: int | None = None,
+) -> CutPlan:
+    """Choose copy or exact cutting for ``source``, into ``fmt`` (see ``ExportFormat``).
+
+    ``bitrate_kbps`` applies to a lossy ``fmt`` that differs from the source's codec; the
+    source's own codec is cut as it is (re-encoding it would only lose quality)."""
     info = probe(source)
     stream = pick_audio_stream(info)
     codec = stream.get("codec_name", "unknown")
@@ -73,6 +85,12 @@ def plan_cut(source: Path, analysis_duration_s: float, exact_lossy: bool) -> Cut
     if rate <= 0:
         raise IngestError(f"no sample rate for the audio stream of {source}")
     index = int(stream["index"])
+    if fmt == "flac" and codec != "flac":
+        return CutPlan("exact", ".flac", index, rate, codec, "flac")
+    if fmt in LOSSY_FORMATS and fmt != codec:
+        ext, _, encoder = LOSSY_FORMATS[fmt]
+        bitrate = bitrate_kbps * 1000 if bitrate_kbps else DEFAULT_BITRATE[fmt]
+        return CutPlan("exact", ext, index, rate, codec, encoder, bitrate)
     if codec not in LOSSY_FORMATS:  # lossless, or lossy without a taggable container
         return CutPlan("exact", ".flac", index, rate, codec, "flac")
     ext, fmt, encoder = LOSSY_FORMATS[codec]
@@ -149,13 +167,13 @@ def cut_tracks(
 ) -> CutPlan:
     """Write ``outputs`` (one per segment, in order) from ``source``; returns how it cut."""
     if cut.mode == "exact":
-        run_cmd(exact_cmd(source, cut, cuts_s, outputs))
+        run_cmd(exact_cmd(source, cut, cuts_s, outputs), progress_s=duration_s)
         return cut
     lengths = [b - a for a, b in itertools.pairwise([0.0, *cuts_s, duration_s])]
     if min(lengths) >= MIN_COPY_TRACK_S:
         folder = outputs[0].parent
         pattern = folder / f"part%04d{cut.ext}"
-        run_cmd(copy_cmd(source, cut, cuts_s, pattern))
+        run_cmd(copy_cmd(source, cut, cuts_s, pattern), progress_s=duration_s)
         parts = sorted(folder.glob(f"part[0-9][0-9][0-9][0-9]{cut.ext}"))
         if len(parts) == len(outputs):
             for part, out in zip(parts, outputs, strict=True):
@@ -169,5 +187,5 @@ def cut_tracks(
         extra={"shortest_s": round(min(lengths), 3)},
     )
     exact = replace(cut, mode="exact", encoder=LOSSY_FORMATS[cut.codec][2], segment_format=None)
-    run_cmd(exact_cmd(source, exact, cuts_s, outputs))
+    run_cmd(exact_cmd(source, exact, cuts_s, outputs), progress_s=duration_s)
     return exact

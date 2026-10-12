@@ -127,6 +127,39 @@ table.jobs tr.clickable { cursor: pointer; }
 table.jobs tr.clickable:hover { background: var(--chip); }
 .source { overflow-wrap: anywhere; }
 
+.drop {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 28px 12px;
+  border: 2px dashed var(--line);
+  border-radius: 8px;
+  text-align: center;
+  cursor: pointer;
+}
+.drop:hover, .drop:focus-visible, .drop.over { border-color: var(--accent); background: var(--chip); }
+.link-row { margin-top: 8px; }
+.link-row input { flex: 1 1 240px; }
+.uploads { list-style: none; margin: 8px 0 0; padding: 0; }
+.uploads li { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; padding: 4px 0; font-size: 0.85rem; }
+.uploads .name { flex: 1 1 200px; overflow-wrap: anywhere; }
+.uploads progress { width: 140px; }
+.uploads .error { color: var(--low); flex-basis: 100%; }
+
+/* --- progress of a running job --- */
+
+.progress { display: flex; flex-direction: column; gap: 6px; font-size: 0.85rem; }
+.stages { display: flex; flex-wrap: wrap; gap: 4px 14px; list-style: none; margin: 0; padding: 0; }
+.stage.pending { color: var(--muted); }
+.stage.running { font-weight: 600; }
+.stage.done { color: var(--high); }
+.stage.failed { color: var(--low); }
+.step { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.step progress { width: 160px; }
+table.jobs tr.progress-row td { padding-top: 0; }
+table.jobs tr:has(+ tr.progress-row) td { border-bottom: 0; }
+
 .settings-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .settings-row input { width: 7em; }
 
@@ -196,3 +229,42 @@ ol.segments { list-style: none; margin: 0; padding: 0; }
   table.jobs .wide { display: none; }
   .transport .time { margin-left: 0; width: 100%; }
 }
+
+/* --- output folder picker --- */
+
+#output-dir { overflow-wrap: anywhere; }
+dialog.picker {
+  width: min(560px, calc(100vw - 32px));
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 0;
+  background: var(--panel);
+  color: var(--text);
+}
+dialog.picker::backdrop { background: rgba(0, 0, 0, 0.4); }
+.picker-body { display: flex; flex-direction: column; gap: 10px; padding: 16px; }
+.picker-path { display: flex; align-items: center; gap: 8px; }
+.picker-path code { overflow-wrap: anywhere; }
+.picker-folders {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  height: min(320px, 50vh);
+  overflow-y: auto;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.picker-folders li { padding: 6px 10px; cursor: pointer; border-bottom: 1px solid var(--line); }
+.picker-folders li:hover, .picker-folders li:focus { background: var(--chip); outline: none; }
+.picker-folders li.empty { cursor: default; color: var(--muted); background: none; }
+.picker-new input { flex: 1; min-width: 10em; width: auto; }
+.picker-actions { justify-content: flex-end; }
+
+/* --- the job's files --- */
+
+.table-scroll { overflow-x: auto; }
+table.files { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+table.files th, table.files td { text-align: left; padding: 4px 6px; border-bottom: 1px solid var(--line); }
+table.files th { font-weight: 600; color: var(--muted); }
+table.files .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+table.files tr.total td { border-bottom: 0; }

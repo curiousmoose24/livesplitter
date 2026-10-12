@@ -24,6 +24,8 @@ import torch
 import torch.nn.functional as F
 from torch import nn
 
+from concert_splitter import progress
+
 log = logging.getLogger(__name__)
 
 SAMPLE_RATE = 16000
@@ -120,12 +122,15 @@ def ensure_weights(models_dir: Path) -> Path:
     models_dir.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".part")
     log.info("downloading model weights", extra={"url": WEIGHTS_URL, "dst": str(path)})
+    progress.step("Downloading the sound-event model, PANNs CNN14 (first run only)")
     md5 = hashlib.md5()
     try:
         with requests.get(WEIGHTS_URL, stream=True, timeout=60) as r:
             r.raise_for_status()
             with tmp.open("wb") as f:
-                for chunk in r.iter_content(chunk_size=1 << 20):
+                for chunk in progress.counted(
+                    r.iter_content(chunk_size=1 << 20), WEIGHTS_SIZE, "bytes", size=len
+                ):
                     f.write(chunk)
                     md5.update(chunk)
         if md5.hexdigest() != WEIGHTS_MD5:

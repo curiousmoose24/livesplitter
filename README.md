@@ -50,28 +50,66 @@ and the phrase lists `CS_BANTER_CUE_BEFORE` / `CS_BANTER_CUE_AFTER` (JSON) for o
 languages. The model downloads to `config_dir/models/whisper` on first use; without
 network or faster-whisper the stage is skipped.
 
-API: `POST /jobs {"source", "overrides"?, "auto_export"?}`, `GET /jobs`,
+### Fingerprint votes (optional, off by default)
+
+With `CS_FINGERPRINT_ENABLED=true`, a 25 s clip from the middle of each song is looked up
+on [AcoustID](https://acoustid.org) (needs `CS_ACOUSTID_API_KEY`, free from
+https://acoustid.org/new-application; `fpcalc` is in the image) and, with
+`CS_FINGERPRINT_SHAZAM=true`, on Shazam via shazamio. A match is a vote on the title the
+song already has: one that agrees raises its confidence ("title confirmed by
+fingerprint"), one that doesn't lowers it and says what it heard ("fingerprint (acoustid
+0.81) hears setlist entry 7 ('…')"). Titles from the setlist, chapters or banter are
+never replaced; a "Track NN" song takes a match's title only if it is by the show's
+artist or both services agree. Live recordings rarely match studio fingerprints, so
+expect most songs to get no vote. Answers are cached in `config_dir/cache/fingerprint/`;
+AcoustID gets at most 3 requests/s, Shazam one per `CS_FINGERPRINT_SHAZAM_INTERVAL_S`
+(2 s). Anything failing leaves the plan as it was.
+
+Shazam is unofficial and can break at any time, so it runs in a separate process. It is
+not in the image: `pip install '.[shazam]'` (on Python 3.14, also
+`pip install --no-deps shazamio-core==2.0.0`, since the pinned 1.1.2 crashes there). It
+can also misidentify things: in testing it named a synthetic chord as a real song.
+
+API: `POST /jobs {"source", "overrides"?, "auto_export"?}`,
+`POST /jobs/upload?filename=…&auto_export=…` (the file as the raw body), `GET /jobs`,
 `GET /jobs/{id}` (with the plan), `POST /jobs/{id}/plan`, `POST /jobs/{id}/export`,
 `POST /jobs/{id}/rerun`, `DELETE /jobs/{id}`, `GET /jobs/{id}/log`, `GET /health`,
 `GET`/`PUT /settings`. Local sources must be inside `input_dir`.
 
 ### Review UI
 
-Open `http://<host>:8765/`: the job list, and a review page per job. On the review page:
+Open `http://<host>:8765/`: the job list, and a review page per job. On the list page,
+drop audio/video files or links into the **Add a recording** box (or click it to pick
+files, or paste a link). Files upload into `input_dir` and are handled like dropped ones:
+they move to `.done/` or `.failed/` when finished. Behind a reverse proxy, raise its
+upload limit (nginx `client_max_body_size 0;`, Caddy has none by default).
+
+While a job runs, the list and its review page show what the worker is doing: each
+stage (get the audio, find the setlist, analyze, listen to the stage talk, place the
+cuts, prepare the review / export) with its time, and the current step with a count and
+an estimate where one exists (bytes downloaded, seconds of audio decoded or scanned,
+sound-event windows, MusicBrainz lookups, tracks tagged). `GET /jobs` and
+`GET /jobs/{id}` carry it as `progress` for the running job.
+
+On the review page:
 
 - drag a region edge to move a cut (its neighbour follows), or nudge it by ±0.1/±1 s;
 - <kbd>space</kbd> play/pause, <kbd>[</kbd> <kbd>]</kbd> previous/next cut, <kbd>c</kbd>
   play 5 s either side of the nearest cut, <kbd>s</kbd> split at the playhead,
   <kbd>Ctrl+Z</kbd> undo;
 - edit titles, song/banter, and artist/date/venue/city; hover a cut for its reasons;
+- see the imported file and the exported tracks with their type, bitrate, sample rate,
+  bit depth, channels, length and size (**Files**);
 - **Save**, **Export** (a re-export replaces the job's album), or **Re-run with these
   priors**. With unchanged titles a re-run looks the setlist up again using the album
   fields; with edited titles, those songs are the setlist.
 
 Colours: green ≥ 0.8, amber 0.5–0.8, red < 0.5 confidence. The waveform plays a small
-mono preview made once per job in the work folder. The auto-export threshold set on the
-list page is saved in `config_dir/settings.json` and wins over
-`CS_AUTO_EXPORT_MIN_CONFIDENCE`; delete the file to go back to the environment.
+mono preview made once per job in the work folder. The output folder (the **Output
+folder** button on a job's page) and the auto-export threshold (the list page) are saved
+in `config_dir/settings.json` and win over `CS_OUTPUT_DIR` and
+`CS_AUTO_EXPORT_MIN_CONFIDENCE`; delete the file to go back to the environment. A new
+output folder applies to the next export; albums already written stay.
 
 **The API and UI have no authentication.** Keep them on the LAN or tailnet, behind the
 reverse proxy, and never publish port 8765 directly. If they must be reachable from
@@ -90,7 +128,7 @@ Host requirements: the NVIDIA driver and `nvidia-container-toolkit`
 ```sh
 # media folders first, owned by PUID:PGID (Docker would create them as root)
 install -d -o 1000 -g 1000 /srv/music/concert-inbox /srv/music/concert-staging
-cd docker && cp .env.example .env    # add the setlist.fm API key
+cd ~/docker/livesplitter && cp .env.example .env    # add the setlist.fm API key
 docker compose up -d --build
 docker logs concert-splitter | grep '"compute"'   # "device": "cuda", "capability": "sm_61"
 docker exec concert-splitter cs check            # JSON report; exit 1 if the GPU is unusable
@@ -99,7 +137,11 @@ docker exec concert-splitter cs check            # JSON report; exit 1 if the GP
 - **Volumes:** `/config` holds `jobs.db`, model weights, caches and logs; keep it on the
   SSD. `/work` is scratch: it holds the analysis WAV, YouTube downloads and the review
   previews, so give it a few GB. It can be a tmpfs (`tmpfs: - /work:size=8g`) if RAM
-  allows. `/input` is the watch folder; `/output` is the library or a staging folder.
+  allows. `/input` is the watch folder. `/music` is the library: albums go to
+  `CS_OUTPUT_DIR` (`/music/concert-staging`) until the **Output folder** button next to
+  **Export** on a job's page picks another folder under `CS_OUTPUT_ROOT` (`/music`). The
+  picker can create folders but can't leave the root or pick the inbox, `/config` or
+  `/work`.
 - **User:** the entrypoint runs the service as `PUID:PGID` (default 1000:1000), so the
   albums it writes are owned by them. It only chowns `/config` and `/work`, never the
   media volumes. `UMASK` defaults to 022.
@@ -132,6 +174,13 @@ applause, where this is inaudible. For sample-exact, gapless tracks set
 `CS_EXACT_LOSSY_CUTS=true`: each track is re-encoded once with the source codec and
 bitrate. Tags mark the album `releasetype=live`.
 
+The **Format** menu next to **Export** on a job's page (or `CS_EXPORT_FORMAT`) picks FLAC,
+MP3, Opus, AAC or Ogg Vorbis instead of the source's format, with an optional bitrate
+(`CS_EXPORT_BITRATE_KBPS`; default 192 kbps, Opus 128). Each track is then encoded once
+from the original recording, with sample-exact cuts. A source already in that format is
+cut without re-encoding. Converting a lossy source (a YouTube download) to another lossy
+format costs some quality, and converting it to FLAC makes bigger files, not better ones.
+
 If the library is managed by beets, don't let it re-match the tracks: beets tends to
 replace live tracks with the studio release's metadata. Either import as-is,
 
@@ -150,4 +199,8 @@ move albums into the library yourself.
   https://zenodo.org/records/3987831 (CC BY 4.0).
 - Banter uses [faster-whisper](https://github.com/SYSTRAN/faster-whisper) (MIT) with
   OpenAI's Whisper models (MIT) as converted by Systran, downloaded on first use.
+- Fingerprints (optional) use [Chromaprint](https://acoustid.org/chromaprint)'s `fpcalc`
+  (LGPL 2.1) and the [AcoustID](https://acoustid.org) web service (free for
+  non-commercial use); Shazam lookups use the unofficial
+  [shazamio](https://github.com/shazamio/ShazamIO) (MIT).
 - Test audio: see `tests/fixtures/audio/README.md`.

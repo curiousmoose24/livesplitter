@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 from typing import Any
 
+from concert_splitter import progress
 from concert_splitter.config import Settings
 from concert_splitter.ingest import youtube
 from concert_splitter.ingest.detect import detect_kind
@@ -40,6 +41,7 @@ def ingest(job: Job, settings: Settings) -> AudioAssets:
     job_dir = settings.work_dir / job.id
     job_dir.mkdir(parents=True, exist_ok=True)
     if (cached := load_cached_assets(job, job_dir)) is not None:
+        progress.step("Reusing the audio fetched earlier")
         log.info(
             "reusing ingest", extra={"job_id": job.id, "source_audio": str(cached.source_audio)}
         )
@@ -49,15 +51,18 @@ def ingest(job: Job, settings: Settings) -> AudioAssets:
         media, meta = youtube.download(job.source, job_dir, settings)
         info = probe(media)
         if has_video_stream(info):  # "bestaudio/best" fell back to a muxed format
+            progress.step("Pulling the audio track out of the video")
             media = extract_audio(media, info, job_dir)
             info = probe(media)
     else:
         src = Path(job.source)
         if not src.is_file():
             raise IngestError(f"source file not found: {src}")
+        progress.step(f"Reading {src.name}")
         src_info = probe(src)
         meta = file_meta(src, src_info)
         if job.kind is SourceKind.video_file:
+            progress.step("Pulling the audio track out of the video")
             media = extract_audio(src, src_info, job_dir)
             info = probe(media)
         else:
@@ -65,7 +70,8 @@ def ingest(job: Job, settings: Settings) -> AudioAssets:
     meta["source"] = job.source
 
     stream = pick_audio_stream(info)
-    analysis_wav = make_analysis_wav(media, stream["index"], job_dir)
+    progress.step("Decoding to a mono 22 kHz WAV for analysis")
+    analysis_wav = make_analysis_wav(media, stream["index"], job_dir, duration_of(info))
     # The decoded PCM length is exact; container durations are estimates (VBR MP3
     # without a Xing header can be minutes off). Both timelines are the same decode.
     duration_s = duration_of(probe(analysis_wav)) or duration_of(info)
@@ -126,12 +132,14 @@ def load_cached_assets(job: Job, job_dir: Path) -> AudioAssets | None:
     return assets
 
 
-def make_analysis_wav(src: Path, stream_index: int, job_dir: Path) -> Path:
+def make_analysis_wav(
+    src: Path, stream_index: int, job_dir: Path, duration_s: float | None = None
+) -> Path:
     """Write ``analysis.wav`` atomically, so a partial file never looks complete."""
     dst = job_dir / "analysis.wav"
     tmp = job_dir / "analysis.wav.part"
     try:
-        run_cmd(analysis_wav_cmd(src, stream_index, tmp))
+        run_cmd(analysis_wav_cmd(src, stream_index, tmp), progress_s=duration_s)
     except IngestError:
         tmp.unlink(missing_ok=True)
         raise

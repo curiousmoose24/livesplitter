@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import Field, SecretStr, field_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Fixed hop of the shared frame grid (10 frames/s). Deliberately a constant, not a
@@ -14,6 +14,8 @@ FRAME_HOP_S: float = 0.1
 
 GapPolicy = Literal["to_previous", "to_next", "separate_if_long"]
 Device = Literal["auto", "cuda", "cpu"]
+# "original": cut the source as it is (stream copy for lossy, FLAC for lossless)
+ExportFormat = Literal["original", "flac", "mp3", "opus", "aac", "vorbis"]
 
 
 class Settings(BaseSettings):
@@ -22,6 +24,8 @@ class Settings(BaseSettings):
     # Paths (defaults match the container volumes from task 12).
     input_dir: Path = Path("/input")
     output_dir: Path = Path("/output")
+    # The UI's "Choose output location" browses folders under this one (default: output_dir).
+    output_root: Path | None = None
     config_dir: Path = Path("/config")  # SSD: SQLite, model weights, cache, logs
     work_dir: Path = Path("/work")
 
@@ -41,6 +45,9 @@ class Settings(BaseSettings):
     # Lossy sources are stream-copied (cuts on codec frames, within ~26 ms). True:
     # re-encode each track with the source codec and bitrate for sample-exact cuts.
     exact_lossy_cuts: bool = False
+    # Another format re-encodes every track once from the original stream (sample-exact cuts).
+    export_format: ExportFormat = "original"
+    export_bitrate_kbps: int | None = Field(default=None, ge=32, le=512)  # lossy; None: default
     overwrite: bool = False  # replace an existing album folder instead of adding " (2)"
     export_genre: str = "Live"
 
@@ -127,6 +134,23 @@ class Settings(BaseSettings):
     )
     banter_title_min_score: float = Field(default=85.0, ge=0.0, le=100.0)  # vs setlist titles
 
+    # Song identification by fingerprint (task 14c). Off by default: live recordings rarely
+    # match studio fingerprints, so a match only votes on titles already assigned (and titles
+    # "Track NN" songs); it never replaces a title from the setlist or chapters.
+    fingerprint_enabled: bool = False
+    acoustid_api_key: SecretStr | None = None  # https://acoustid.org/new-application; needs fpcalc
+    # Unofficial and liable to break: runs in a separate process, any failure counts as no match.
+    fingerprint_shazam: bool = False
+    fingerprint_window_s: float = Field(default=25.0, ge=10.0, le=60.0)  # from each song's middle
+    fingerprint_min_score: float = Field(default=0.5, ge=0, le=1)  # weaker AcoustID hits: ignored
+    fingerprint_shazam_score: float = Field(default=0.7, ge=0.0, le=1.0)  # Shazam reports none
+    fingerprint_shazam_interval_s: float = Field(default=2.0, ge=0.0)  # between Shazam requests
+    # A vote of weight w (the match score, halved for another artist than the show's) moves a
+    # song's confidence c to c + (1 - c)·gain·w when it agrees, c·(1 - loss·w) when it doesn't.
+    fingerprint_agree_gain: float = Field(default=0.5, ge=0.0, le=1.0)
+    fingerprint_disagree_loss: float = Field(default=0.4, ge=0.0, le=1.0)
+    fingerprint_title_min_score: float = Field(default=85.0, ge=0.0, le=100.0)  # same title
+
     # Boundary alignment (task 07). Evidence curve b(t) = Σ weight·signal / Σ weight, over
     # the signals present; keys are signal names.
     align_weights: dict[str, float] = Field(
@@ -156,12 +180,24 @@ class Settings(BaseSettings):
     # Hardware
     device: Device = "auto"
 
-    @field_validator("setlistfm_api_key", "whisper_language", "whisper_compute_type", mode="before")
+    @field_validator(
+        "setlistfm_api_key",
+        "acoustid_api_key",
+        "whisper_language",
+        "whisper_compute_type",
+        mode="before",
+    )
     @classmethod
     def _blank_is_unset(cls, value: Any) -> Any:
         # Compose passes an unset ${SETLISTFM_API_KEY} as "": that means no key (and an
         # empty CS_WHISPER_LANGUAGE means "detect it").
         return None if isinstance(value, str) and not value.strip() else value
+
+    @model_validator(mode="after")
+    def _root_defaults_to_output(self) -> Settings:
+        if self.output_root is None:
+            self.output_root = self.output_dir
+        return self
 
     @property
     def frame_hop_s(self) -> float:

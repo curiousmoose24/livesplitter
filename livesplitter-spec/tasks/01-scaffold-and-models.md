@@ -55,7 +55,7 @@ Create the package skeleton, the shared data models every other task depends on,
      - `boundaries: list[Boundary]`
      - `priors: Priors`
 3. `concert_splitter/config.py`, a pydantic-settings `Settings` with env prefix `CS_`:
-   - **Paths:** `input_dir`, `output_dir`, `config_dir`, `work_dir`
+   - **Paths:** `input_dir`, `output_dir`, `config_dir`, `work_dir`, plus `output_root` (the folder the UI's output picker browses; defaults to `output_dir`)
    - **Timing:**
      - `FRAME_HOP_S = 0.1`
      - `min_song_s = 90`
@@ -63,7 +63,7 @@ Create the package skeleton, the shared data models every other task depends on,
      - `snap_window_s = 3.0`
    - **Gap policy:** `gap_policy: Literal["to_previous","to_next","separate_if_long"] = "to_previous"`
    - **Banter:** `banter_separate_min_s = 45`
-   - **Export:** `auto_export_min_confidence: float | None = None`
+   - **Export:** `auto_export_min_confidence: float | None = None`, `export_format` (`original` | `flac` | `mp3` | `opus` | `aac` | `vorbis`, default `original`), `export_bitrate_kbps: int | None = None` (task 09)
    - **External services:**
      - `setlistfm_api_key`
      - `musicbrainz_user_agent`

@@ -1,12 +1,28 @@
-// Job list and the auto-export setting.
+// Job list, the "Add a recording" box and the auto-export setting.
 
+import { setupAdd } from "./add.js";
 import { el, get, put, statusText } from "./api.js";
 import { confidenceLevel } from "./plan.js";
+import { progressView } from "./progress.js";
 
 const POLL_MS = 4000;
+const POLL_BUSY_MS = 1500; // while a job runs, so its progress reads as live
+let anyRunning = false;
 
 function sourceName(source) {
   return source.split(/[\\/]/).filter(Boolean).pop() || source;
+}
+
+function rows(job) {
+  const main = row(job);
+  if (!job.progress) return [main];
+  const open = () => (location.href = `/review/${job.id}`);
+  const detail = el(
+    "tr",
+    { class: "clickable progress-row", onclick: open },
+    el("td", { colspan: 7 }, progressView(job.progress)),
+  );
+  return [main, detail];
 }
 
 function row(job) {
@@ -32,7 +48,8 @@ function row(job) {
 async function refresh() {
   try {
     const [jobs, health] = await Promise.all([get("/jobs"), get("/health")]);
-    document.getElementById("jobs").replaceChildren(...jobs.map(row));
+    document.getElementById("jobs").replaceChildren(...jobs.flatMap(rows));
+    anyRunning = jobs.some((j) => j.progress);
     document.getElementById("empty").hidden = jobs.length > 0;
     document.getElementById("health").textContent =
       `${health.pending} pending` + (health.current ? " · working" : "") +
@@ -44,7 +61,7 @@ async function refresh() {
 
 async function loop() {
   await refresh();
-  setTimeout(loop, POLL_MS); // cheap: one small query; keeps statuses current
+  setTimeout(loop, anyRunning ? POLL_BUSY_MS : POLL_MS); // cheap: one small query
 }
 
 async function loadSettings() {
@@ -71,5 +88,6 @@ document.getElementById("settings").addEventListener("submit", async (ev) => {
   }
 });
 
+setupAdd(refresh);
 loop();
 loadSettings().catch(() => {});

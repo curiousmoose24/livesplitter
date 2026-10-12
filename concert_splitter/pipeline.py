@@ -9,6 +9,7 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 
+from concert_splitter import progress
 from concert_splitter.config import Settings
 from concert_splitter.decide.align import align
 from concert_splitter.decide.segments import build_plan
@@ -19,6 +20,7 @@ from concert_splitter.models import AudioAssets, Job, Priors, SignalSet, SplitPl
 from concert_splitter.priors.online import build_priors
 from concert_splitter.signals.banter import banter_signals
 from concert_splitter.signals.events import sound_event_signals
+from concert_splitter.signals.fingerprint import identify
 from concert_splitter.signals.structure import structure_signals
 
 log = logging.getLogger(__name__)
@@ -47,10 +49,19 @@ def analyze(
         banter = banter_signals(assets, signals, priors, settings)
         signals = signals.merge(banter.signals)
     with stage_timer(log, "decide", job_id=job.id):
+        n = len(priors.entries)
+        progress.step(
+            f"Fitting the {n} setlist songs to the audio" if n
+            else "Choosing cuts from the audio alone (no setlist found)"
+        )  # fmt: skip
         boundaries = align(priors, signals, assets.duration_s, settings)
+        progress.step("Snapping cuts into gaps, naming and grading the segments")
         plan = build_plan(
             job, priors, signals, boundaries, assets.duration_s, settings, hints=banter.hints
         )
+    if settings.fingerprint_enabled:
+        with stage_timer(log, "fingerprint", job_id=job.id):
+            plan = identify(plan, assets, settings)
     return plan, assets
 
 

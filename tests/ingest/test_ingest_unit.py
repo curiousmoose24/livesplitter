@@ -185,7 +185,7 @@ class CmdRecorder:
         self.calls: list[list[str]] = []
         self.fail_when = fail_when
 
-    def __call__(self, args: list[str]) -> subprocess.CompletedProcess[str]:
+    def __call__(self, args: list[str], **_kw: Any) -> subprocess.CompletedProcess[str]:
         self.calls.append(args)
         if self.fail_when and self.fail_when in args:
             raise IngestError("ffmpeg exited with 1: codec not supported in container")

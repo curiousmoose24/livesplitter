@@ -9,6 +9,8 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any
 
+from concert_splitter import progress
+
 # Attributes every LogRecord has; anything else came from ``extra=`` and is emitted.
 # ``color_message``: uvicorn's copy of its message with terminal colour codes.
 _STANDARD_ATTRS = set(vars(logging.makeLogRecord({}))) | {
@@ -43,8 +45,11 @@ def setup_logging(level: int | str = logging.INFO) -> None:
 
 @contextmanager
 def stage_timer(logger: logging.Logger, stage: str, **fields: Any) -> Iterator[None]:
-    """Log ``stage`` start and its wall-clock duration (also on failure)."""
+    """Log ``stage`` start and its wall-clock duration (also on failure); track it live."""
     logger.info("stage start", extra={"stage": stage, **fields})
+    tracker = progress.current()
+    if tracker is not None:
+        tracker.stage_started(stage)
     t0 = time.perf_counter()
     ok = False
     try:
@@ -52,6 +57,8 @@ def stage_timer(logger: logging.Logger, stage: str, **fields: Any) -> Iterator[N
         ok = True
     finally:
         elapsed = round(time.perf_counter() - t0, 3)
+        if tracker is not None:
+            tracker.stage_finished(stage, ok)
         logger.log(
             logging.INFO if ok else logging.ERROR,
             "stage done" if ok else "stage failed",

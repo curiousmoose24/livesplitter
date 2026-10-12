@@ -18,6 +18,7 @@ import numpy as np
 import torch
 from scipy.ndimage import median_filter
 
+from concert_splitter import progress
 from concert_splitter.config import FRAME_HOP_S, Settings
 from concert_splitter.models import AudioAssets, SignalSet, frame_count
 from concert_splitter.signals import panns
@@ -57,12 +58,19 @@ def sound_event_signals(assets: AudioAssets, settings: Settings) -> SignalSet:
     )
     cached = SignalSet.load_cached(cache, key)
     if cached is not None and cached.n_frames == n_frames:
+        progress.step("Using the applause/speech/music tags from an earlier run")
         log.info("sound events from cache", extra={"path": str(cache)})
         return cached
 
     t0 = time.perf_counter()
+    progress.step(f"Loading the sound-event model (PANNs CNN14) on {device}")
     model = _load(settings.config_dir / "models", device)
-    mel = log_mel(pcm_chunks(assets.analysis_wav, panns.SAMPLE_RATE), device)
+    progress.step("Computing the spectrogram for the sound-event model")
+    chunks = progress.counted(
+        pcm_chunks(assets.analysis_wav, panns.SAMPLE_RATE), round(assets.duration_s, 1), "s",
+        size=len, scale=1 / panns.SAMPLE_RATE,
+    )  # fmt: skip
+    mel = log_mel(chunks, device)
     t_mel = time.perf_counter() - t0
     try:
         centers, probs = tag_windows(
@@ -169,6 +177,7 @@ def tag_windows(
     offsets = torch.arange(width)
     applause, speech, music = [], [], []
     b = 0
+    progress.step(f"Tagging applause, speech and music in {window_s:g} s windows ({device})")
     with torch.inference_mode():
         while b < n_windows:
             idx = starts[b : b + batch_size, None] + offsets
@@ -186,6 +195,7 @@ def tag_windows(
             speech.append(probs[:, panns.SPEECH].cpu())
             music.append(probs[:, music_ix].amax(dim=1).cpu())
             b += len(idx)
+            progress.advance(b, n_windows, "windows")
 
     def cat(parts: list[torch.Tensor]) -> np.ndarray:
         return torch.cat(parts).numpy() if parts else np.zeros(0, dtype=np.float32)

@@ -141,6 +141,56 @@ def parse_timestamp_lines(
 
 
 # ---------------------------------------------------------------------------
+# Setlists without timestamps
+# ---------------------------------------------------------------------------
+
+# "SET LIST", "Setlist:", "Track list", "Songs performed:" alone on a line.
+_SETLIST_HEADING_RE = re.compile(
+    r"^\W*(?:set\s*-?\s*list|track\s*-?\s*list|songs(?:\s+(?:performed|played))?)\W*$",
+    re.IGNORECASE,
+)
+# The next section: "MUSICIANS", "Credits:", "Follow us" ...
+_SECTION_RE = re.compile(
+    r"^\W*(?:musicians|credits|personnel|band|line-?up|featuring|tour\s+dates|links?|follow"
+    r"|subscribe|connect|stream|listen|buy|tickets|about)\b",
+    re.IGNORECASE,
+)
+_URL_RE = re.compile(r"https?://|www\.", re.IGNORECASE)
+MAX_SETLIST_LINE = 80  # longer lines are prose, not a song title
+
+
+def parse_setlist_block(
+    text: str | None, strip_patterns: Iterable[re.Pattern[str]] = ()
+) -> list[str]:
+    """Titles listed one per line under a "Set list" heading, in order (no timestamps).
+
+    The list ends at a blank line, the next section's heading, a link or a line of prose.
+    """
+    if not text:
+        return []
+    patterns = list(strip_patterns)
+    lines = text.splitlines()
+    for i, line in enumerate(lines):
+        if not _SETLIST_HEADING_RE.match(line.strip()):
+            continue
+        titles: list[str] = []
+        for raw in lines[i + 1 :]:
+            line = raw.strip()
+            if not line:
+                if titles:
+                    break
+                continue
+            if (_SECTION_RE.match(line) or line.endswith(":") or _URL_RE.search(line)
+                    or len(line) > MAX_SETLIST_LINE):  # fmt: skip
+                break
+            if title := clean_title(line, patterns):
+                titles.append(title)
+        if titles:
+            return titles
+    return []
+
+
+# ---------------------------------------------------------------------------
 # Candidate lists
 # ---------------------------------------------------------------------------
 
@@ -270,7 +320,8 @@ _NOISE_PHRASE_RE = re.compile(
 _YEAR_RE = re.compile(r"(?<!\d)(?:19|20)\d{2}(?!\d)")
 _CLOSE = {"(": ")", "[": "]"}
 _OPEN = {")": "(", "]": "["}
-_SEP_RE = re.compile(r"\s+[-–—|]\s+|\s*\|\s*|\s*//\s*")
+# "Artist - Show", "Artist | Show", "Artist // Show", "Artist: Show" (not a time: "8:30")
+_SEP_RE = re.compile(r"\s+[-–—|]\s+|\s*\|\s*|\s*//\s*|(?<!\d):\s+")
 _MARKERS = [
     (re.compile(r"\blive\s+(?:at|from)\b", re.I), "venue"),
     (re.compile(r"@"), "venue"),
@@ -366,7 +417,22 @@ def parse_title(title: str | None) -> TitleInfo:
         venue, _, city = parts[1].partition(",")
         info.venue = _tidy(venue, drop_years=True)
         info.city = _tidy(city.split(",")[0], drop_years=True)
+    # "Artist: Show" (session series, broadcasts): the show is where it was played.
+    elif len(parts) == 2 and (sep := _SEP_RE.search(s)) and sep.group(0).strip() == ":":
+        info.venue = _tidy(parts[1], drop_years=True)
     return info
+
+
+LEADING_DATE_CHARS = 40  # "April 24, 2019 | Host -- ...": a dateline, not a date in the prose
+
+
+def _description_info(description: str | None) -> TitleInfo:
+    """A date opening the description (a dateline); dates later on are about other things."""
+    head = _strip_edges((description or "").lstrip()[:LEADING_DATE_CHARS].split("\n", 1)[0])
+    for regex, _ in _DATE_RES:
+        if (m := regex.match(head)) and (date := extract_date(m.group(0))[0]) is not None:
+            return TitleInfo(date=date)
+    return TitleInfo()
 
 
 def _tag_info(tags: dict[str, Any]) -> TitleInfo:
@@ -397,6 +463,7 @@ def priors_from_source(
 
     from_title = parse_title(meta.get("title"))
     from_tags = _tag_info(meta.get("tags") or {})
+    from_description = _description_info(meta.get("description"))
     overrides = job.overrides if job and job.overrides else None
     fields: dict[str, Any] = {}
     for name in ("artist", "date", "venue", "city"):
@@ -407,24 +474,35 @@ def priors_from_source(
                     getattr(overrides, name, None),
                     getattr(from_tags, name),
                     getattr(from_title, name),
+                    getattr(from_description, name),
                 )
                 if v is not None
             ),
             None,
         )
 
-    if cand is None and not any(fields.values()):
+    untimed: list[str] = []
+    if cand is None:  # no timestamps anywhere: maybe a plain list under "Set list"
+        strip = compile_patterns(tuple(settings.title_strip_patterns))
+        nonsong = compile_patterns(tuple(settings.nonsong_title_patterns))
+        untimed = [t for t in parse_setlist_block(meta.get("description"), strip)
+                   if not is_nonsong(t, nonsong)]  # fmt: skip
+
+    if cand is None and not untimed and not any(fields.values()):
         log.info("no source timestamps or metadata")
         return None
 
-    entries = [
-        SetlistEntry(position=i, title=title, known_start_s=t)
-        for i, (t, title) in enumerate(cand.entries if cand else [], start=1)
-    ]
+    if cand is not None:
+        entries = [
+            SetlistEntry(position=i, title=title, known_start_s=t)
+            for i, (t, title) in enumerate(cand.entries, start=1)
+        ]
+    else:
+        entries = [SetlistEntry(position=i, title=t) for i, t in enumerate(untimed, start=1)]
     priors = Priors(
         **fields,
         entries=entries,
-        source=cand.source if cand else "none",
+        source=cand.source if cand else ("description" if untimed else "none"),
         complete_timestamps=bool(entries) and all(e.known_start_s is not None for e in entries),
     )
     log.info(

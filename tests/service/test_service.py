@@ -275,6 +275,42 @@ def test_api_runs_a_job_end_to_end(client: TestClient, settings: Settings) -> No
 
 
 @needs_ffmpeg
+def test_uploads_land_in_the_input_folder_as_jobs(
+    client: TestClient, settings: Settings, store: JobStore, tmp_path: Path
+) -> None:
+    body = media(tmp_path, "src.wav").read_bytes()
+    media(settings.input_dir, "show.wav")  # the name is taken: the upload gets "show (2)"
+    r = client.post("/jobs/upload?filename=show.wav&auto_export=true", content=body)
+    assert r.status_code == 201, r.text
+    dst = settings.input_dir.resolve() / "show (2).wav"
+    assert r.json()["source"] == str(dst) and dst.read_bytes() == body
+    record = store.get(r.json()["id"])
+    assert record is not None and record.watch_path == str(dst) and record.auto_export
+    watcher = Watcher(store, settings.model_copy(update={"watch_stable_s": 0}))
+    watcher.scan_once()
+    assert [Path(r.job.source).name for r in watcher.scan_once()] == ["show.wav"]  # not again
+
+    client.service.worker.run_once()  # auto-exported, so the file moves on like a dropped one
+    assert (settings.input_dir / ".done" / "show (2).wav").is_file()
+    assert list((settings.input_dir / ".uploads").iterdir()) == []
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize(
+    ("filename", "body", "why"),
+    [("notes.txt", b"x", "not an audio or video"), (".hidden.wav", b"x", "not an audio"),
+     ("show.flac", b"", "is empty"), ("show.flac", b"not audio at all", "not playable")],
+)  # fmt: skip
+def test_bad_uploads_leave_nothing_behind(
+    client: TestClient, settings: Settings, filename: str, body: bytes, why: str
+) -> None:
+    r = client.post(f"/jobs/upload?filename={filename}", content=body)
+    assert r.status_code == 422 and why in r.json()["detail"]
+    assert [p.name for p in settings.input_dir.rglob("*") if p.is_file()] == []
+    assert client.get("/jobs").json() == []
+
+
+@needs_ffmpeg
 def test_api_rejects_bad_requests(client: TestClient, settings: Settings,
                                   store: JobStore, tmp_path: Path) -> None:  # fmt: skip
     outside = media(tmp_path, "elsewhere.wav")

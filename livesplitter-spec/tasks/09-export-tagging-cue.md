@@ -57,7 +57,8 @@ This output may go into a beets-managed library. beets tends to re-match live tr
 - **Banter:** banter segments are exported as tracks too, so the album stays gapless.
 - **MusicBrainz IDs:** songs map to setlist entries in order. A title edited in review falls back to the one entry with that exact title, and otherwise gets no ID.
 - **Tags:** Picard mappings, plus `RELEASETYPE`/`MusicBrainz Album Type` = `live`.
-- **Settings:** `CS_EXACT_LOSSY_CUTS`, `CS_OVERWRITE`, `CS_EXPORT_GENRE`.
+- **Settings:** `CS_EXACT_LOSSY_CUTS`, `CS_OVERWRITE`, `CS_EXPORT_GENRE`, `CS_EXPORT_FORMAT`, `CS_EXPORT_BITRATE_KBPS`.
+- **Export format** (`original` | `flac` | `mp3` | `opus` | `aac` | `vorbis`, also set from the review page): `original` is the behaviour above. Any other format that differs from the source's codec is cut exactly and each track is encoded once from the original stream (the only encode), at `export_bitrate_kbps` or the format's default (MP3/AAC/Vorbis 192, Opus 128). A source already in the chosen format is cut as it is, with no re-encode, and the bitrate is ignored. Opus output is 48 kHz.
 - **Cue sheet:** `FILE` names the original recording. `INDEX` is `mm:ss:ff` at 75 frames/s, rounded half up.
 - **Atomic writes:** the album is written to a hidden `.cs-export-*` folder in the artist folder (same filesystem), then renamed into place. `overwrite` swaps the folders and deletes the old one afterwards. The plan is validated (contiguous, from 0 to the audio's end) before anything is written.
 - **Speed (2-hour show, 20 tracks):** FLAC ~9 s, MP3 stream copy ~1 s.

@@ -23,7 +23,7 @@ PGID=${PGID:-1000}
 groupmod --non-unique --gid "$PGID" app
 usermod --non-unique --uid "$PUID" --gid "$PGID" app >/dev/null
 
-# Only the state volumes are ours to chown: /input and /output are media, never touched.
+# Only the state volumes are ours to chown: /input and /music are media, never touched.
 for dir in /config /work; do
     mkdir -p "$dir"
     if [ "$(stat -c %u:%g "$dir")" != "$PUID:$PGID" ]; then

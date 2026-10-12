@@ -19,6 +19,7 @@ from pathlib import Path
 
 import numpy as np
 
+from concert_splitter import progress
 from concert_splitter.ingest.tools import run_cmd
 from concert_splitter.models import AudioAssets
 
@@ -65,7 +66,7 @@ def preview(assets: AudioAssets, folder: Path) -> Path:
             t0 = time.perf_counter()
             tmp = dst.with_name(f"{dst.name}.part")
             try:
-                run_cmd(preview_cmd(assets.analysis_wav, tmp))
+                run_cmd(preview_cmd(assets.analysis_wav, tmp), progress_s=assets.duration_s)
             except BaseException:
                 tmp.unlink(missing_ok=True)
                 raise
@@ -124,5 +125,7 @@ def peaks_gz(assets: AudioAssets, folder: Path) -> bytes:
 
 def prepare(assets: AudioAssets, folder: Path) -> None:
     """Make both ahead of review (the worker calls this after analysis)."""
+    progress.step("Computing the waveform")
     peaks_gz(assets, folder)
+    progress.step("Encoding the small MP3 the review player streams")
     preview(assets, folder)

@@ -9,8 +9,11 @@ from __future__ import annotations
 import json
 import logging
 import subprocess
+import tempfile
 from pathlib import Path
 from typing import Any
+
+from concert_splitter import progress
 
 log = logging.getLogger(__name__)
 
@@ -35,8 +38,14 @@ class IngestError(RuntimeError):
     """An ingest step failed. The message carries the external tool's stderr."""
 
 
-def run_cmd(args: list[str], timeout: float | None = None) -> subprocess.CompletedProcess[str]:
+def run_cmd(
+    args: list[str], timeout: float | None = None, progress_s: float | None = None
+) -> subprocess.CompletedProcess[str]:
+    """Run a command; ``progress_s``: an ffmpeg command over that much audio, reported live."""
     log.debug("run", extra={"cmd": args})
+    tracker = progress.current()
+    if progress_s and tracker is not None and args[0] == "ffmpeg":
+        return _run_ffmpeg_tracked(args, progress_s, tracker)
     try:
         # Tags in arbitrary encodings show up in ffmpeg's stderr: never fail on decoding them.
         proc = subprocess.run(
@@ -55,6 +64,35 @@ def run_cmd(args: list[str], timeout: float | None = None) -> subprocess.Complet
         stderr = (proc.stderr or "").strip()
         raise IngestError(f"{args[0]} exited with {proc.returncode}: {stderr[-2000:]}")
     return proc
+
+
+def _run_ffmpeg_tracked(
+    args: list[str], total_s: float, tracker: progress.Tracker
+) -> subprocess.CompletedProcess[str]:
+    """``ffmpeg -progress pipe:1``: its position, read line by line, goes to ``tracker``.
+
+    Only for commands whose stdout carries no data; stderr goes to a temp file, so a
+    chatty ffmpeg can't block on a full pipe.
+    """
+    cmd = [args[0], "-progress", "pipe:1", *args[1:]]
+    with tempfile.TemporaryFile("w+", encoding="utf-8", errors="replace") as err:
+        try:
+            proc = subprocess.Popen(
+                cmd, stdout=subprocess.PIPE, stderr=err, encoding="utf-8", errors="replace"
+            )
+        except FileNotFoundError as e:
+            raise IngestError(f"{args[0]} not found on PATH") from e
+        assert proc.stdout is not None
+        for line in proc.stdout:
+            key, _, value = line.strip().partition("=")
+            if key == "out_time_us" and value.isdigit():  # "N/A" before the first frame
+                tracker.advance(round(min(int(value) / 1e6, total_s), 1), round(total_s, 1), "s")
+        returncode = proc.wait()
+        err.seek(0)
+        stderr = err.read()
+    if returncode != 0:
+        raise IngestError(f"{args[0]} exited with {returncode}: {stderr.strip()[-2000:]}")
+    return subprocess.CompletedProcess(args, returncode, "", stderr)
 
 
 def ffprobe_cmd(path: Path) -> list[str]:

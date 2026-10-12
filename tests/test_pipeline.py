@@ -74,3 +74,21 @@ def test_json_formatter_drops_uvicorn_color_copies() -> None:
     )  # fmt: skip
     payload = json.loads(JsonFormatter().format(record))
     assert payload["msg"] == "Started server process [1]" and "color_message" not in payload
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_fingerprints_vote_only_if_enabled(enabled: bool, monkeypatch: pytest.MonkeyPatch) -> None:
+    assets = AudioAssets(
+        analysis_wav=Path("/w/analysis.wav"),
+        source_audio=Path("/input/show.flac"),
+        source_codec="flac",
+        duration_s=60.0,
+    )
+    monkeypatch.setattr(pipeline, "ingest", lambda _job, _settings: assets)
+    monkeypatch.setattr(pipeline, "sound_event_signals", lambda *_a: SignalSet())
+    monkeypatch.setattr(pipeline, "structure_signals", lambda *_a: SignalSet())
+    seen: list[SplitPlan] = []
+    monkeypatch.setattr(pipeline, "identify", lambda plan, *_a: seen.append(plan) or plan)
+    job = Job(source="/input/show.flac", kind=SourceKind.audio_file)
+    plan = pipeline.run(job, Settings(fingerprint_enabled=enabled))
+    assert seen == ([plan] if enabled else [])

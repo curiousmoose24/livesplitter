@@ -34,7 +34,7 @@ RUN if [ "${REQUIRE_SM61}" = true ]; then cs check --build; fi
 FROM ${PYTHON_IMAGE}
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ffmpeg flac gosu \
+    && apt-get install -y --no-install-recommends ffmpeg flac gosu libchromaprint-tools \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --uid 1000 --user-group --home-dir /config --no-create-home \
        --shell /usr/sbin/nologin app

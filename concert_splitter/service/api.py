@@ -9,19 +9,21 @@ from __future__ import annotations
 import datetime as dt
 import logging
 import shutil
+import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, Response, status
+from fastapi import FastAPI, HTTPException, Request, Response, status
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, Field
 
 from concert_splitter import __version__
 from concert_splitter.config import Settings
 from concert_splitter.export import ExportError, check_plan
-from concert_splitter.ingest.detect import detect_kind, is_url
-from concert_splitter.ingest.tools import IngestError
+from concert_splitter.ingest.detect import VIDEO_EXTENSIONS, detect_kind, is_url
+from concert_splitter.ingest.tools import IngestError, audio_streams, has_video_stream, probe
 from concert_splitter.models import (
     Job,
     JobOverrides,
@@ -31,13 +33,16 @@ from concert_splitter.models import (
     SourceKind,
     SplitPlan,
 )
-from concert_splitter.service import joblog, prefs
+from concert_splitter.progress import Progress
+from concert_splitter.service import fileinfo, joblog, prefs
 from concert_splitter.service.store import Conflict, JobRecord, JobStore, not_running
-from concert_splitter.service.watch import Watcher, move_processed
+from concert_splitter.service.watch import MEDIA_EXTENSIONS, Watcher, move_processed
 from concert_splitter.service.worker import Worker
 from concert_splitter.ui import routes as ui
 
 log = logging.getLogger(__name__)
+
+UPLOAD_DIR = ".uploads"  # inside input_dir (same filesystem: the final move is a rename)
 
 # 422: Starlette renamed its constant (_ENTITY to _CONTENT) between versions
 UNPROCESSABLE = 422
@@ -47,6 +52,11 @@ class JobRequest(BaseModel):
     source: str  # URL, or a file path inside input_dir (relative paths are resolved there)
     overrides: JobOverrides | None = None
     auto_export: bool = False
+
+
+class NewFolder(BaseModel):
+    parent: str
+    name: str
 
 
 class RerunRequest(BaseModel):
@@ -114,6 +124,7 @@ class JobSummary(BaseModel):
     date: dt.date | None
     n_segments: int
     min_confidence: float | None
+    progress: Progress | None = None  # stages and the current step, while the worker runs it
 
     @classmethod
     def of(cls, r: JobRecord) -> JobSummary:
@@ -226,13 +237,65 @@ def create_app(settings: Settings | None = None, service: Service | None = None,
         svc.worker.wake()
         return JobDetail.of(record)
 
+    @app.post("/jobs/upload", status_code=status.HTTP_201_CREATED)
+    async def upload_job(request: Request, filename: str, auto_export: bool = False) -> JobDetail:
+        """A recording sent as the raw request body: saved into ``input_dir``, then a job.
+
+        Like a dropped file, it moves to ``.done/`` or ``.failed/`` when finished.
+        """
+        name = Path(filename).name.strip()
+        if not name or name.startswith(".") or Path(name).suffix.lower() not in MEDIA_EXTENSIONS:
+            raise HTTPException(UNPROCESSABLE, f"not an audio or video file name: {filename!r}")
+        tmp_dir = settings.input_dir / UPLOAD_DIR  # hidden: the watcher skips it
+        tmp_dir.mkdir(parents=True, exist_ok=True)
+        tmp = tmp_dir / f"{uuid.uuid4().hex}{Path(name).suffix.lower()}"
+        try:
+            with tmp.open("wb") as f:
+                async for chunk in request.stream():
+                    f.write(chunk)
+            return await run_in_threadpool(_submit_upload, tmp, name, auto_export)
+        finally:
+            tmp.unlink(missing_ok=True)
+
+    def _submit_upload(tmp: Path, name: str, auto_export: bool) -> JobDetail:
+        if tmp.stat().st_size == 0:
+            raise HTTPException(UNPROCESSABLE, f"{name} is empty")
+        try:  # refuse what isn't media before it lands in the input folder
+            info = probe(tmp)
+        except IngestError:
+            info = {"streams": []}
+        # ffprobe trusts the extension: junk named .flac is a 0 Hz FLAC stream
+        if not any(int(a.get("sample_rate") or 0) > 0 for a in audio_streams(info)):
+            raise HTTPException(UNPROCESSABLE, f"{name}: not playable media (no audio stream)")
+        video = tmp.suffix in VIDEO_EXTENSIONS or has_video_stream(info)  # as detect_kind
+        kind = SourceKind.video_file if video else SourceKind.audio_file
+        dst = _free_name(settings.input_dir.resolve(), name)
+        tmp.rename(dst)
+        job = Job(source=str(dst), kind=kind)
+        record = store.add(JobRecord(job=job, watch_path=str(dst), auto_export=auto_export))
+        log.info("job uploaded", extra={"job_id": job.id, "path": str(dst)})
+        svc.worker.wake()
+        return JobDetail.of(record)
+
+    def live(job: JobSummary) -> JobSummary:
+        if job.id == svc.worker.current:
+            job.progress = svc.worker.progress_of(job.id)
+        return job
+
     @app.get("/jobs")
     def list_jobs() -> list[JobSummary]:
-        return [JobSummary.model_validate(row) for row in store.summaries()]
+        return [live(JobSummary.model_validate(row)) for row in store.summaries()]
 
     @app.get("/jobs/{job_id}")
     def get_job(job_id: str) -> JobDetail:
-        return JobDetail.of(get_record(job_id))
+        detail = JobDetail.of(get_record(job_id))
+        live(detail)
+        return detail
+
+    @app.get("/jobs/{job_id}/files")
+    def job_files(job_id: str) -> fileinfo.JobFiles:
+        """Size, type and bitrate of the imported file and of the exported tracks."""
+        return fileinfo.job_files(get_record(job_id))
 
     @app.post("/jobs/{job_id}/plan")
     def save_plan(job_id: str, plan: SplitPlan) -> JobDetail:
@@ -286,7 +349,27 @@ def create_app(settings: Settings | None = None, service: Service | None = None,
 
     @app.put("/settings")
     def put_settings(new: prefs.Prefs) -> prefs.Prefs:
-        return prefs.save(settings, new)
+        """Change the fields sent; the others keep their value."""
+        try:
+            return prefs.save(settings, new)
+        except prefs.FolderError as e:
+            raise HTTPException(UNPROCESSABLE, str(e)) from e
+
+    @app.get("/folders")
+    def get_folders(path: str | None = None) -> prefs.Folders:
+        """The subfolders of ``path`` (default: ``output_root``), for the output picker."""
+        try:
+            return prefs.list_folders(settings, path)
+        except prefs.FolderError as e:
+            raise HTTPException(UNPROCESSABLE, str(e)) from e
+
+    @app.post("/folders", status_code=status.HTTP_201_CREATED)
+    def post_folder(req: NewFolder) -> prefs.Folders:
+        """Create ``req.parent/req.name`` under ``output_root`` and list it."""
+        try:
+            return prefs.list_folders(settings, prefs.make_folder(settings, req.parent, req.name))
+        except prefs.FolderError as e:
+            raise HTTPException(UNPROCESSABLE, str(e)) from e
 
     @app.delete("/jobs/{job_id}", status_code=status.HTTP_204_NO_CONTENT)
     def delete_job(job_id: str) -> Response:
@@ -311,6 +394,15 @@ def create_app(settings: Settings | None = None, service: Service | None = None,
 
     ui.mount(app, store, settings)
     return app
+
+
+def _free_name(folder: Path, name: str) -> Path:
+    """``folder/name``, or ``name (2)``, ``(3)``... when taken."""
+    path, n = folder / name, 2
+    while path.exists():
+        path = folder / f"{Path(name).stem} ({n}){Path(name).suffix}"
+        n += 1
+    return path
 
 
 def _inside_input_dir(source: str, input_dir: Path) -> Path:

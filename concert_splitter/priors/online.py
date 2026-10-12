@@ -14,6 +14,7 @@ from typing import Any
 
 from rapidfuzz import fuzz
 
+from concert_splitter import progress
 from concert_splitter.config import Settings
 from concert_splitter.models import AudioAssets, Job, Priors, SetlistEntry
 from concert_splitter.priors.http import NEGATIVE_TTL_S, HttpClient, JsonCache
@@ -260,37 +261,40 @@ def build_priors(
     assets: AudioAssets, job: Job, settings: Settings, http: HttpClient | None = None
 ) -> Priors:
     """Source timestamps if complete; else setlist.fm order + MusicBrainz durations."""
+    progress.step("Looking for a setlist in the title, description, chapters and comments")
     base = priors_from_source(assets, job, settings)
     if base is not None and base.complete_timestamps:
         log.info("priors from source timestamps", extra={"source": base.source})
         return base
     priors = base or Priors()
+    if priors.entries:  # the source's own list, untimed: it beats setlist.fm (same show for sure)
+        log.info(
+            "priors from the source's setlist",
+            extra={"source": priors.source, "n_entries": len(priors.entries)},
+        )
+        if not priors.artist:
+            return priors
+        http = http or default_client(settings)
+        return priors.model_copy(update={"entries": _with_durations(
+            [(e.title, None) for e in priors.entries], priors.artist, settings, http
+        )})  # fmt: skip
     if not priors.artist:
         log.warning("no artist known: no online priors, unconstrained mode")
         return priors
 
     http = http or default_client(settings)
+    when = f" on {priors.date}" if priors.date else ""
+    progress.step(f"Searching setlist.fm for {priors.artist}{when}")
     setlist = search_setlist(
         priors.artist, priors.date, priors.venue, priors.city, settings=settings, http=http
     )
     if setlist is None:
         return priors
 
-    entries: list[SetlistEntry] = []
-    for i, song in enumerate(songs_from_setlist(setlist, settings), start=1):
-        found = None
-        if song.title != UNKNOWN_SONG:
-            found = lookup_duration(
-                song.cover_artist or priors.artist, song.title, settings=settings, http=http
-            )
-        entries.append(
-            SetlistEntry(
-                position=i,
-                title=song.title,
-                expected_duration_s=found[0] if found else None,
-                mbid=found[1] if found else None,
-            )
-        )
+    songs = songs_from_setlist(setlist, settings)
+    entries = _with_durations(
+        [(song.title, song.cover_artist) for song in songs], priors.artist, settings, http
+    )
     venue = setlist.get("venue") or {}
     result = priors.model_copy(
         update={
@@ -309,3 +313,25 @@ def build_priors(
         },
     )
     return result
+
+
+def _with_durations(
+    songs: list[tuple[str, str | None]], artist: str, settings: Settings, http: HttpClient
+) -> list[SetlistEntry]:
+    """Setlist entries for ``(title, cover artist)`` pairs, with MusicBrainz studio lengths."""
+    entries: list[SetlistEntry] = []
+    for i, (title, cover_artist) in enumerate(songs, start=1):
+        found = None
+        progress.step("Looking up studio song lengths on MusicBrainz")
+        progress.advance(i - 1, len(songs), "songs")
+        if title != UNKNOWN_SONG:
+            found = lookup_duration(cover_artist or artist, title, settings=settings, http=http)
+        entries.append(
+            SetlistEntry(
+                position=i,
+                title=title,
+                expected_duration_s=found[0] if found else None,
+                mbid=found[1] if found else None,
+            )
+        )
+    return entries

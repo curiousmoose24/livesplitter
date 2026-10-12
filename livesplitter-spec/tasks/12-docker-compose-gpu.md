@@ -15,7 +15,7 @@ Put this in `docker/`.
 3. **User:** run as a non-root user mapped to `PUID`/`PGID` through an entrypoint script, using the linuxserver pattern or `gosu`.
 4. **Volumes:**
    - `/input` — watch folder
-   - `/output` — the music library or a staging folder
+   - `/music` — the music library. Albums go to `CS_OUTPUT_DIR` (default `/music/concert-staging`); the UI can pick another folder under `CS_OUTPUT_ROOT=/music` (was a `/output` mount of the staging folder)
    - `/config` — the database, model weights, cache and logs. Put this on the SSD.
    - `/work` — scratch space. Can be tmpfs or the SSD.
 5. **Entrypoint:**
@@ -41,7 +41,7 @@ Put this in `docker/`.
          - ./config:/config
          - ./work:/work
          - /srv/music/concert-inbox:/input
-         - /srv/music/concert-staging:/output
+         - /srv/music:/music  # CS_OUTPUT_ROOT=/music, CS_OUTPUT_DIR=/music/concert-staging
        ports:
          - "8765:8765"
        deploy:
@@ -62,7 +62,7 @@ Put this in `docker/`.
 - Output files are owned by `PUID:PGID`.
 
 ## Implementation notes
-- **Files:** `docker/Dockerfile`, `docker/compose.yml`, `docker/entrypoint.sh`, `docker/healthcheck.py`, `docker/.env.example`, `.dockerignore`, and the README "Docker" section.
+- **Files:** `compose.yml` and `.env.example` in the service folder (`~/docker/livesplitter/`, the house layout), `docker/Dockerfile`, `docker/entrypoint.sh`, `docker/healthcheck.py`, `.dockerignore`, and the README "Docker" section.
 - **Base image:** `python:3.14.7-slim-trixie`, with Debian's ffmpeg/flac and gosu. Deno comes from `denoland/deno:bin-2.9.7`; yt-dlp needs a JS runtime for YouTube.
 - **Torch:** pinned to `torch==2.14.1` from the cu126 index. It ships sm_50–sm_90 kernels; sm_60 code runs on sm_61.
   - `cs check --build` runs in the build stage and fails the build if no kernel or PTX runs on sm_61.

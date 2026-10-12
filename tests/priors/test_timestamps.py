@@ -13,6 +13,7 @@ from concert_splitter.models import AudioAssets, Job, JobOverrides, SourceKind
 from concert_splitter.priors.timestamps import (
     choose_candidate,
     clean_title,
+    parse_setlist_block,
     parse_timestamp_lines,
     parse_title,
     parse_ts,
@@ -291,6 +292,11 @@ TITLES = [
         "Queen", dt.date(1986, 7, 12), "Wembley Stadium", None,
     ),
     ("Foo Fighters (Live at Wembley Stadium 2008)", "Foo Fighters", None, "Wembley Stadium", None),
+    ("The Example Band: Studio Session Concert", "The Example Band", None,
+     "Studio Session Concert", None),
+    ("The Example Band - Studio Session", "The Example Band", None, None, None),
+    ("The Example Band: 12/31/1995", "The Example Band", dt.date(1995, 12, 31), None, None),
+    ("Doors 8:30 pm show", None, None, None, None),
     (
         "Panic! at the Disco - Live at Lollapalooza 2009",
         "Panic! at the Disco", None, "Lollapalooza", None,
@@ -420,3 +426,68 @@ def test_reads_ingest_file_meta_shape() -> None:
     assert priors is not None
     assert priors.source == "chapters"
     assert [(e.known_start_s, e.title) for e in priors.entries] == SONGS
+
+
+# --- setlists without timestamps -------------------------------------------------------------
+
+SESSION_DESC = """May 2, 2021 | The host -- A lovely session, opening with "Blue Lights."
+
+"I am a quoted lyric line"
+
+SET LIST
+"Blue Lights"
+"Exception (Live)"
+"Red Skies"
+MUSICIANS
+Somebody: vocals, guitar; Somebody Else: drums
+
+CREDITS
+Producer: Someone
+"""
+
+
+def test_untimed_setlist_under_a_heading() -> None:
+    assert parse_setlist_block(SESSION_DESC, STRIP) == ["Blue Lights", "Exception", "Red Skies"]
+
+
+@pytest.mark.parametrize(
+    ("text", "titles"),
+    [("Setlist:\n\n1. One\n2. Two\n\nThanks for watching", ["One", "Two"]),
+     ("Track list\n- One\n- Two\nFollow us on the socials", ["One", "Two"]),
+     ("Songs performed:\nOne\nhttps://example.com\nTwo", ["One"]),
+     ("Setlist\n" + "x" * 90, []),
+     ("The setlist was great\nOne\nTwo", []),  # no heading: prose is not a list
+     ("One\nTwo\nThree", [])],
+)  # fmt: skip
+def test_setlist_block_boundaries(text: str, titles: list[str]) -> None:
+    assert parse_setlist_block(text, STRIP) == titles
+
+
+def test_untimed_setlist_becomes_priors_without_start_times() -> None:
+    meta = {"title": "The Example Band - Studio Session", "description": SESSION_DESC}
+    priors = priors_from_source(_assets(meta))
+    assert priors is not None and priors.source == "description"
+    assert not priors.complete_timestamps
+    assert [(e.position, e.title, e.known_start_s) for e in priors.entries] == [
+        (1, "Blue Lights", None), (2, "Exception", None), (3, "Red Skies", None),
+    ]  # fmt: skip
+
+
+def test_timestamps_beat_an_untimed_list() -> None:
+    meta = {"description": _desc(*SONGS) + "\n\n" + SESSION_DESC}
+    priors = priors_from_source(_assets(meta))
+    assert priors is not None and priors.complete_timestamps
+
+
+@pytest.mark.parametrize(
+    ("title", "description", "date"),
+    [("Band: Session", "April 24, 2019 | The host -- A fine set", dt.date(2019, 4, 24)),
+     ("Band: Session", "2019-04-24\nA fine set", dt.date(2019, 4, 24)),
+     ("Band: Session", "A fine set, first played on April 24, 2019.", None),  # not a dateline
+     ("Band - May 1, 2020", "April 24, 2019 | The host", dt.date(2020, 5, 1))],  # title wins
+)  # fmt: skip
+def test_a_dateline_opening_the_description_dates_the_show(
+    title: str, description: str, date: dt.date | None
+) -> None:
+    priors = priors_from_source(_assets({"title": title, "description": description}))
+    assert priors is not None and priors.date == date

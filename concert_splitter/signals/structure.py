@@ -25,6 +25,7 @@ import numpy as np
 from numpy.lib.stride_tricks import sliding_window_view
 from scipy.ndimage import median_filter, uniform_filter1d
 
+from concert_splitter import progress
 from concert_splitter.config import FRAME_HOP_S, Settings
 from concert_splitter.ingest.tools import ANALYSIS_SAMPLE_RATE, run_cmd, silencedetect_cmd
 from concert_splitter.models import AudioAssets, SignalSet, frame_count
@@ -89,12 +90,16 @@ def structure_signals(assets: AudioAssets, settings: Settings) -> SignalSet:
     )
     cached = SignalSet.load_cached(cache, key)
     if cached is not None and cached.n_frames == n_frames:
+        progress.step("Using the novelty/tempo/key/silence curves from an earlier run")
         log.info("structure signals from cache", extra={"path": str(cache)})
         return cached
 
     timings: dict[str, float] = {}
     t0 = time.perf_counter()
-    feats = extract_features(pcm_chunks(assets.analysis_wav, SR))
+    progress.step("Extracting chroma, timbre (MFCC), onsets and loudness")
+    chunks = progress.counted(pcm_chunks(assets.analysis_wav, SR), round(assets.duration_s, 1),
+                              "s", size=len, scale=1 / SR)  # fmt: skip
+    feats = extract_features(chunks)
     timings["features_s"] = time.perf_counter() - t0
 
     bounds = np.arange(feats.n_blocks + 1) * BLOCK_S  # block-boundary times
@@ -104,14 +109,17 @@ def structure_signals(assets: AudioAssets, settings: Settings) -> SignalSet:
         return np.interp(grid, bounds, values).astype(np.float32)
 
     t = time.perf_counter()
+    progress.step("Finding where the sound changes (self-similarity novelty)")
     novelty = on_grid(multiscale_novelty(block_features(feats)))
     timings["novelty_s"] = time.perf_counter() - t
     t = time.perf_counter()
+    progress.step("Finding tempo, key and loudness changes")
     tempo = on_grid(tempo_change(feats.onset, feats.n_blocks))
     key_ch = on_grid(key_change(feats.chroma_blocks()))
     rms_db, dip = energy(fit_length(feats.frame_power, n_frames))
     timings["tempo_key_energy_s"] = time.perf_counter() - t
     t = time.perf_counter()
+    progress.step(f"Finding silences (below {settings.silence_threshold_db:g} dB)")
     spans = detect_silence(assets, settings)
     silence = silence_mask(spans, n_frames)
     timings["silence_s"] = time.perf_counter() - t
@@ -482,7 +490,7 @@ def detect_silence(assets: AudioAssets, settings: Settings) -> list[tuple[float,
     cmd = silencedetect_cmd(
         assets.analysis_wav, settings.silence_threshold_db, settings.silence_min_s
     )
-    return parse_silencedetect(run_cmd(cmd).stderr, assets.duration_s)
+    return parse_silencedetect(run_cmd(cmd, progress_s=assets.duration_s).stderr, assets.duration_s)
 
 
 def silence_mask(spans: list[tuple[float, float]], n_frames: int) -> np.ndarray:

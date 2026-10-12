@@ -35,3 +35,10 @@ Put this in `concert_splitter/priors/timestamps.py`, with one entry point: `prio
 - **Bare names:** `parse_title` takes an artist from a title only when the title has some structure: an "@"/"live at" marker, a " - " style separator, or a date.
   - A bare name like `show.flac` or "Daft Punk" leaves the artist unset, so export files it under "Unknown Artist" instead of `show/show/`.
   - Tags or a job override can still supply the artist.
+
+**Addendum — setlists without timestamps:** when no timed list qualifies, a plain list under
+a "Set list" / "Setlist" / "Track list" / "Songs performed" heading in the description becomes
+the entries (order and titles, `known_start_s` unset, `source="description"`). The list ends at
+a blank line, the next section ("MUSICIANS", "Credits:" ...), a link or a line of prose. Task 04
+then keeps it instead of searching setlist.fm (it is certainly this show's), and only adds
+MusicBrainz durations when the artist is known.

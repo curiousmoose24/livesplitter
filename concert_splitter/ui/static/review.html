@@ -15,6 +15,8 @@
     <span id="status" class="chip"></span>
   </header>
 
+  <section id="progress" class="panel" hidden></section>
+
   <fieldset id="editor" disabled>
     <section class="panel">
       <div class="album">
@@ -47,9 +49,32 @@
       <div class="actions">
         <button id="save" class="primary" type="button">Save</button>
         <button id="export" type="button">Export</button>
+        <button id="choose-output" type="button" title="Where exported albums go">Output folder</button>
+        <label class="small">Format
+          <select id="export-format">
+            <option value="original">Original (no re-encode)</option>
+            <option value="flac">FLAC</option>
+            <option value="mp3">MP3</option>
+            <option value="opus">Opus</option>
+            <option value="aac">AAC (.m4a)</option>
+            <option value="vorbis">Ogg Vorbis</option>
+          </select>
+        </label>
+        <label class="small" id="bitrate-label">Bitrate
+          <select id="export-bitrate">
+            <option value="">default</option>
+            <option value="96">96 kbps</option>
+            <option value="128">128 kbps</option>
+            <option value="160">160 kbps</option>
+            <option value="192">192 kbps</option>
+            <option value="256">256 kbps</option>
+            <option value="320">320 kbps</option>
+          </select>
+        </label>
         <button id="rerun" type="button" title="Analyze again using these album fields and song titles">Re-run with these priors</button>
         <span id="dirty" class="small muted"></span>
       </div>
+      <p class="small muted">Exports to <code id="output-dir">…</code><span id="format-note"></span></p>
       <p id="message" class="message small"></p>
     </section>
 
@@ -57,6 +82,41 @@
       <ol id="segments" class="segments"></ol>
     </section>
   </fieldset>
+
+  <section class="panel">
+    <h2>Files</h2>
+    <div class="table-scroll">
+      <table class="files">
+        <thead>
+          <tr>
+            <th></th><th>File</th><th>Type</th><th class="num">Bitrate</th><th>Format</th>
+            <th class="num">Length</th><th class="num">Size</th>
+          </tr>
+        </thead>
+        <tbody id="files"></tbody>
+      </table>
+    </div>
+    <p id="files-none" class="small muted">Not exported yet: the cut files appear here after Export.</p>
+  </section>
+  <dialog id="folder-picker" class="picker">
+    <form method="dialog" class="picker-body">
+      <h2>Choose output location</h2>
+      <div class="picker-path">
+        <button id="picker-up" type="button" title="Up one folder">↑</button>
+        <code id="picker-path"></code>
+      </div>
+      <ul id="picker-folders" class="picker-folders"></ul>
+      <div class="settings-row picker-new">
+        <input id="picker-name" placeholder="New folder name" aria-label="New folder name">
+        <button id="picker-create" type="button">Create folder</button>
+      </div>
+      <p id="picker-message" class="message small"></p>
+      <div class="actions picker-actions">
+        <button value="cancel">Cancel</button>
+        <button id="picker-use" class="primary" type="button">Use this folder</button>
+      </div>
+    </form>
+  </dialog>
 </main>
 </body>
 </html>

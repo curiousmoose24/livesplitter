@@ -24,6 +24,21 @@ Build these only if real-world accuracy after tasks 01–13 still falls short. E
 - Never overwrite titles from setlist.fm or chapters on the strength of a fingerprint alone.
 - Rate-limit requests and cache results.
 
+**Implementation notes (14c):**
+- `concert_splitter/signals/fingerprint.py`, run by `pipeline.analyze` after `build_plan` as the
+  `fingerprint` stage ("Identify the songs") when `fingerprint_enabled`. It changes only song
+  segments' `confidence`, `reasons` and (for "unlabeled" ones) `title`; cuts are untouched.
+- Clips come from the analysis WAV (no re-encode). AcoustID is queried by POST so the API key
+  and fingerprint stay out of URLs and logs; Shazam runs in `python -m
+  concert_splitter.signals.shazam_probe` with a timeout, because shazamio's native core can
+  segfault (1.1.2 does on Python 3.14). A service that fails is skipped for the rest of the job.
+- Votes: weight = match score (Shazam: `fingerprint_shazam_score`), 0 below
+  `fingerprint_min_score`, halved for an artist other than `priors.artist`. Agree:
+  `c + (1 − c)·gain·w`; disagree: `c·(1 − loss·w)`, with a reason naming the setlist entry heard.
+- A "Track NN" song is titled from a match only if it is by the show's artist or the other
+  service agrees: Shazam alone named a synthetic chord as a real song in testing.
+- Not yet measured: there is no eval set (14a), so it stays off by default.
+
 ## 14d — Local LLM tiebreaker
 - Point it at an OpenAI-compatible endpoint, such as LM Studio on the LAN. The URL and model go in config.
 - Call it only for ambiguous cases: segments below 0.5 confidence, setlist count mismatches, or song-versus-jam questions.

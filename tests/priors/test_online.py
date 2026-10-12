@@ -336,6 +336,29 @@ def test_complete_source_timestamps_win_without_network(settings: Settings) -> N
     assert session.calls == []
 
 
+def test_the_sources_own_setlist_beats_setlistfm(settings: Settings) -> None:
+    session = FakeSession(
+        setlists=_fixture("setlistfm/search_two_shows.json"),
+        recordings={"Song A": _fixture("musicbrainz/recording_song_a.json")},
+    )
+    meta = {
+        "title": "The Example Band live at the Imaginary Ballroom - June 14, 2019",
+        "description": 'A short session.\n\nSET LIST\n"Song A"\n"Song Z"\nMUSICIANS\n...',
+    }
+    job = Job(source="x", kind=SourceKind.youtube)
+    priors = build_priors(_assets(meta), job, settings, http=_client(session, settings))
+    assert priors.source == "description" and not priors.complete_timestamps
+    assert [(e.title, e.expected_duration_s) for e in priors.entries] == [
+        ("Song A", 242.0), ("Song Z", None),
+    ]  # fmt: skip
+    assert {u for u, _, _ in session.calls} == {MUSICBRAINZ_RECORDING}  # no setlist.fm search
+
+    meta["title"] = "Some session"  # no artist: nothing to look up, the list still counts
+    session.calls.clear()
+    priors = build_priors(_assets(meta), job, settings, http=_client(session, settings))
+    assert [e.title for e in priors.entries] == ["Song A", "Song Z"] and session.calls == []
+
+
 def test_setlistfm_with_musicbrainz_durations(settings: Settings) -> None:
     session = FakeSession(
         setlists=_fixture("setlistfm/search_two_shows.json"),

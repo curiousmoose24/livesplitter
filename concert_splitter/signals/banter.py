@@ -42,6 +42,7 @@ from rapidfuzz import fuzz
 from rapidfuzz.utils import default_process
 from scipy.signal import resample_poly
 
+from concert_splitter import progress
 from concert_splitter.config import Settings
 from concert_splitter.models import AudioAssets, Priors, SignalSet
 from concert_splitter.signals import device as dev
@@ -192,9 +193,11 @@ def transcribe(
     )
     cached = _load_cache(cache, key)
     if cached is not None:
+        progress.step("Using the transcript from an earlier run")
         log.info("banter transcript from cache", extra={"path": str(cache)})
         return cached
     t0 = time.perf_counter()
+    progress.step(f"Loading Whisper ({settings.whisper_model}) on {device}; downloads on first use")
     try:
         model = _model(
             settings.whisper_model, device, compute_type, settings.config_dir / "models" / "whisper"
@@ -204,7 +207,11 @@ def transcribe(
         return None
     t_load = time.perf_counter() - t0
     out: list[Utterance] = []
-    for (a, _b), audio in zip(regions, _region_audio(assets.analysis_wav, regions), strict=True):
+    total_s, done_s = round(sum(b - a for a, b in regions), 1), 0.0
+    n = len(regions)
+    progress.step(f"Transcribing {n} stretch{'es' if n > 1 else ''} where someone talks")
+    progress.advance(0, total_s, "s")
+    for (a, b), audio in zip(regions, _region_audio(assets.analysis_wav, regions), strict=True):
         segments, _info = model.transcribe(
             audio,
             language=settings.whisper_language,
@@ -213,7 +220,9 @@ def transcribe(
             condition_on_previous_text=False,  # one region's mistakes don't seed the next
             compression_ratio_threshold=None,  # no re-decoding repeated talk (see above)
         )
-        out.extend(_utterance(s, a) for s in segments)
+        out.extend(_utterance(s, a) for s in segments)  # transcribes as it iterates
+        done_s += b - a
+        progress.advance(round(done_s, 1), total_s, "s")
     elapsed = time.perf_counter() - t0
     log.info(
         "banter transcribed",

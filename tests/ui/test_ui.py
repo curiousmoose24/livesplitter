@@ -39,7 +39,9 @@ def test_plan_editing_js() -> None:
     node = shutil.which("node")
     if node is None:
         pytest.skip("node not installed")
-    proc = subprocess.run([node, "--test", str(ROOT / "tests/ui/plan.test.mjs")],
+    names = ("plan.test.mjs", "progress.test.mjs", "files.test.mjs")
+    tests = [str(ROOT / "tests/ui" / name) for name in names]
+    proc = subprocess.run([node, "--test", *tests],
                           capture_output=True, text=True, check=False)  # fmt: skip
     assert proc.returncode == 0, proc.stdout + proc.stderr
 
@@ -53,7 +55,17 @@ def test_pages_and_scripts_are_served(client: TestClient) -> None:
     assert "/static/list.js" in page.text
     review = client.get("/review/anything")
     assert review.status_code == 200 and "/static/review.js" in review.text
-    for name in ("plan.js", "review.js", "list.js", "api.js", "style.css"):
+    assert 'id="choose-output"' in review.text  # next to Export
+    for name in (
+        "plan.js",
+        "review.js",
+        "list.js",
+        "add.js",
+        "progress.js",
+        "output.js",
+        "api.js",
+        "style.css",
+    ):
         assert client.get(f"/static/{name}").status_code == 200, name
     script = (ROOT / "concert_splitter/ui/static/review.js").read_text()
     for imported in ("./vendor/wavesurfer-7.12.12/wavesurfer.esm.js",
@@ -249,7 +261,10 @@ def test_moving_a_processed_file_keeps_the_ingest_reusable(settings: Settings,
 
 def test_threshold_setting_is_saved_and_used_by_the_worker(client: TestClient,
                                                            settings: Settings) -> None:  # fmt: skip
-    assert client.get("/settings").json() == {"auto_export_min_confidence": None}
+    assert client.get("/settings").json() == {
+        "auto_export_min_confidence": None, "output_dir": str(settings.output_dir),
+        "export_format": "original", "export_bitrate_kbps": None,
+    }  # fmt: skip
     r = client.put("/settings", json={"auto_export_min_confidence": 0.85})
     assert r.status_code == 200 and r.json()["auto_export_min_confidence"] == 0.85
     assert client.service.worker.settings.auto_export_min_confidence == 0.85  # type: ignore[attr-defined]
@@ -265,6 +280,121 @@ def test_threshold_setting_is_saved_and_used_by_the_worker(client: TestClient,
 
     client.put("/settings", json={"auto_export_min_confidence": None})
     assert client.service.worker.settings.auto_export_min_confidence is None  # type: ignore[attr-defined]
+
+
+# --- the job's files ------------------------------------------------------------------
+
+
+@needs_ffmpeg
+def test_files_show_the_import_and_the_export(
+    client: TestClient, store: JobStore, settings: Settings, tmp_path: Path
+) -> None:
+    from concert_splitter.service import fileinfo
+
+    src = write_wav(settings.input_dir / "show.wav", np.zeros(22050 * 2))
+    flac = tmp_path / "01 - One.flac"
+    subprocess.run(["ffmpeg", "-v", "error", "-i", str(src), "-ac", "2", "-ar", "48000",
+                    str(flac)], check=True)  # fmt: skip
+    job = Job(source=str(src), kind=SourceKind.audio_file, status=JobStatus.done)
+    record = store.add(JobRecord(job=job, tracks=[str(flac), str(tmp_path / "gone.flac")]))
+    files = client.get(f"/jobs/{record.id}/files").json()
+    assert files["audio"] is None  # no assets yet: nothing extracted
+    s = files["source"]
+    assert (s["name"], s["exists"], s["codec"], s["size_bytes"]) == (
+        "show.wav",
+        True,
+        "pcm_s16le",
+        src.stat().st_size,
+    )
+    assert (s["sample_rate_hz"], s["bit_depth"], s["channels"]) == (22050, 16, 1)
+    assert s["bitrate_kbps"] == pytest.approx(352.8) and s["duration_s"] == pytest.approx(2.0)
+    one, gone = files["tracks"]
+    assert (one["codec"], one["sample_rate_hz"], one["channels"]) == ("flac", 48000, 2)
+    assert one["bitrate_kbps"] is not None and not one["has_video"]  # FLAC: the file's average
+    assert gone == {**fileinfo.FileInfo(name="gone.flac", path=str(tmp_path / "gone.flac"),
+                                        exists=False).model_dump()}  # fmt: skip
+    assert client.get("/jobs/nope/files").status_code == 404
+
+
+# --- the output folder ----------------------------------------------------------------
+
+
+def test_choosing_the_output_folder(client: TestClient, settings: Settings) -> None:
+    root = settings.output_dir.resolve()
+    (root / "Live").mkdir()
+    (root / ".hidden").mkdir()
+    (root / "a.flac").write_bytes(b"")
+    top = client.get("/folders").json()
+    assert top == {"path": str(root), "root": str(root), "parent": None,
+                   "folders": ["Live"], "writable": True}  # fmt: skip
+    r = client.post("/folders", json={"parent": str(root / "Live"), "name": " Bootlegs "})
+    assert r.status_code == 201 and r.json()["path"] == str(root / "Live" / "Bootlegs")
+    assert r.json()["parent"] == str(root / "Live") and r.json()["folders"] == []
+    assert client.get("/folders", params={"path": "Live"}).json()["folders"] == ["Bootlegs"]
+
+    r = client.put("/settings", json={"output_dir": str(root / "Live" / "Bootlegs")})
+    assert r.status_code == 200 and r.json()["output_dir"] == str(root / "Live" / "Bootlegs")
+    assert client.service.worker.settings.output_dir == root / "Live" / "Bootlegs"  # type: ignore[attr-defined]
+    client.put("/settings", json={"auto_export_min_confidence": 0.7})  # leaves the folder be
+    assert json.loads(prefs.prefs_path(settings).read_text()) == {
+        "output_dir": str(root / "Live" / "Bootlegs"), "auto_export_min_confidence": 0.7,
+    }  # fmt: skip
+
+    restarted = Settings(**{k: getattr(settings, k) for k in
+                            ("input_dir", "config_dir", "work_dir")}, output_dir=root)  # fmt: skip
+    Service(restarted, client.service.store)  # type: ignore[attr-defined]
+    assert restarted.output_dir == root / "Live" / "Bootlegs"  # the saved folder wins
+    assert restarted.output_root == root  # and the picker still starts at the env's folder
+
+
+@pytest.mark.parametrize(
+    "path",
+    ["..", "/etc", "missing", "Live/../../input", None],
+)
+def test_the_output_folder_stays_under_the_root(client: TestClient, settings: Settings,
+                                                path: str | None) -> None:  # fmt: skip
+    (settings.output_dir / "Live").mkdir()
+    before = client.get("/settings").json()
+    assert client.put("/settings", json={"output_dir": path}).status_code == 422
+    assert client.get("/settings").json() == before
+    if path is not None:
+        assert client.get("/folders", params={"path": path}).status_code == 422
+
+
+def test_the_picker_hides_and_refuses_the_service_folders(tmp_path: Path) -> None:
+    for d in ("input", "config", "work", "music"):
+        (tmp_path / d).mkdir()
+    s = Settings(input_dir=tmp_path / "input", config_dir=tmp_path / "config",
+                 work_dir=tmp_path / "work", output_dir=tmp_path / "music",
+                 output_root=tmp_path)  # fmt: skip
+    assert prefs.list_folders(s).folders == ["music"]
+    with pytest.raises(prefs.FolderError, match="uses itself"):
+        prefs.save(s, prefs.Prefs(output_dir=tmp_path / "input"))
+    with pytest.raises(prefs.FolderError, match="uses itself"):
+        prefs.make_folder(s, tmp_path / "input", "albums")  # into the watch folder
+    (tmp_path / "inbox").symlink_to(tmp_path / "input")  # another way in: still refused
+    with pytest.raises(prefs.FolderError, match="uses itself"):
+        prefs.list_folders(s, tmp_path / "inbox")
+    for bad in ("", ".hidden", "a/b", ".."):
+        with pytest.raises(prefs.FolderError, match="not a usable"):
+            prefs.make_folder(s, tmp_path, bad)
+
+
+def test_a_saved_output_folder_that_is_gone_is_ignored(settings: Settings) -> None:
+    gone = settings.output_dir / "gone"
+    prefs.prefs_path(settings).write_text(json.dumps({"output_dir": str(gone)}))
+    assert prefs.apply_saved(settings).output_dir == settings.output_dir
+
+
+def test_export_format_setting(client: TestClient, settings: Settings) -> None:
+    r = client.put("/settings", json={"export_format": "mp3", "export_bitrate_kbps": 320})
+    assert r.status_code == 200
+    worker = client.service.worker.settings  # type: ignore[attr-defined]
+    assert (worker.export_format, worker.export_bitrate_kbps) == ("mp3", 320)
+    assert client.put("/settings", json={"export_format": "wma"}).status_code == 422
+    assert client.put("/settings", json={"export_bitrate_kbps": 5000}).status_code == 422
+    client.put("/settings", json={"export_bitrate_kbps": None})  # back to the default
+    assert (worker.export_format, worker.export_bitrate_kbps) == ("mp3", None)
 
 
 def test_unreadable_settings_file_is_ignored(settings: Settings) -> None:

@@ -9,6 +9,7 @@ from typing import Any
 from concert_splitter.ingest.tools import (
     IngestError,
     container_for_codec,
+    duration_of,
     extract_as_flac,
     extract_copy_cmd,
     extract_flac_cmd,
@@ -27,10 +28,11 @@ def extract_audio(src: Path, info: dict[str, Any], job_dir: Path) -> Path:
     """
     stream = pick_audio_stream(info)
     codec = stream.get("codec_name", "unknown")
+    total_s = duration_of(info)
     if not extract_as_flac(codec):
         dst = job_dir / f"source{container_for_codec(codec)}"
         try:
-            run_cmd(extract_copy_cmd(src, stream["index"], dst))
+            run_cmd(extract_copy_cmd(src, stream["index"], dst), progress_s=total_s)
             log.info(
                 "extracted audio by stream copy",
                 extra={"codec": codec, "stream_index": stream["index"], "dst": str(dst)},
@@ -42,7 +44,7 @@ def extract_audio(src: Path, info: dict[str, Any], job_dir: Path) -> Path:
                 "stream copy failed, transcoding to FLAC", extra={"codec": codec, "error": str(e)}
             )
     dst = job_dir / "source.flac"
-    run_cmd(extract_flac_cmd(src, stream["index"], dst))
+    run_cmd(extract_flac_cmd(src, stream["index"], dst), progress_s=total_s)
     log.info("extracted audio by FLAC transcode", extra={"codec": codec, "dst": str(dst)})
     return dst
 

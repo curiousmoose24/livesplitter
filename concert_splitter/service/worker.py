@@ -12,8 +12,9 @@ import threading
 import time
 from pathlib import Path
 
-from concert_splitter import pipeline
+from concert_splitter import pipeline, progress
 from concert_splitter.config import Settings
+from concert_splitter.log import stage_timer
 from concert_splitter.models import JobStatus, SplitPlan
 from concert_splitter.service.joblog import job_context
 from concert_splitter.service.store import JobRecord, JobStore
@@ -45,6 +46,7 @@ class Worker:
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self.current: str | None = None  # job id being processed
+        self._tracker: progress.Tracker | None = None
 
     # --- lifecycle --------------------------------------------------------------------
 
@@ -84,13 +86,26 @@ class Worker:
         record = self.store.claim_next()  # now ingesting or exporting: the API keeps off
         if record is None:
             return False
-        self.current = record.id
+        if record.status is JobStatus.exporting:
+            stages: tuple[str, ...] = ("export",)
+        else:  # re-run with edited titles: no priors stage
+            stages = tuple(s for s in progress.ANALYSIS_STAGES
+                           if s != "priors" or record.priors is None)  # fmt: skip
+            if self.settings.fingerprint_enabled:
+                stages += ("fingerprint",)
+        tracker = progress.Tracker(stages)
+        self.current, self._tracker = record.id, tracker
         try:
-            with job_context(record.id):
+            with job_context(record.id), progress.tracking(tracker):
                 self._process(record)
         finally:
-            self.current = None
+            self.current, self._tracker = None, None
         return True
+
+    def progress_of(self, job_id: str) -> progress.Progress | None:
+        """What the worker is doing for ``job_id`` right now (None: not running it)."""
+        tracker = self._tracker
+        return tracker.snapshot() if tracker is not None and self.current == job_id else None
 
     def _process(self, record: JobRecord) -> None:
         t0 = time.perf_counter()
@@ -117,7 +132,8 @@ class Worker:
                 log.exception("could not move the processed file", extra={"job_id": record.id})
 
     def _analyze(self, record: JobRecord) -> JobRecord:
-        assets = pipeline.ingest(record.job, self.settings)  # claimed as ingesting
+        with stage_timer(log, "ingest", job_id=record.id):
+            assets = pipeline.ingest(record.job, self.settings)  # claimed as ingesting
         record = self.store.update(record.id, JobStatus.analyzing, assets=assets)
         # analyze() re-runs ingest, which reuses the finished one (assets.json)
         plan, assets = pipeline.analyze(record.job, self.settings, priors=record.priors)
@@ -126,7 +142,8 @@ class Worker:
         )
         if not auto:
             try:  # the review page's audio and waveform, so it opens instantly
-                media.prepare(assets, self.settings.work_dir / record.id)
+                with stage_timer(log, "preview", job_id=record.id):
+                    media.prepare(assets, self.settings.work_dir / record.id)
             except Exception:  # the page makes them on demand too
                 log.exception("could not prepare the review preview", extra={"job_id": record.id})
         record = self.store.update(

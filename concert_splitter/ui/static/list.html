@@ -15,6 +15,21 @@
   </header>
 
   <section class="panel">
+    <h2>Add a recording</h2>
+    <label id="drop" class="drop" tabindex="0">
+      <input id="files" type="file" multiple hidden
+             accept="audio/*,video/*,.flac,.mkv,.opus,.wv,.ape,.m2ts,.mts,.ts">
+      <strong>Drop audio or video files, or links, here</strong>
+      <span class="muted small">or click to choose files</span>
+    </label>
+    <form id="link" class="settings-row link-row">
+      <input id="url" type="url" placeholder="https://www.youtube.com/watch?v=…" aria-label="Link">
+      <button class="primary" type="submit">Add link</button>
+    </form>
+    <ul id="uploads" class="uploads"></ul>
+  </section>
+
+  <section class="panel">
     <h2>Jobs</h2>
     <table class="jobs">
       <thead>
@@ -30,7 +45,7 @@
       </thead>
       <tbody id="jobs"></tbody>
     </table>
-    <p id="empty" class="muted" hidden>No jobs yet. Drop a recording into the input folder, or POST /jobs.</p>
+    <p id="empty" class="muted" hidden>No jobs yet. Add a recording above, drop one into the input folder, or POST /jobs.</p>
   </section>
 
   <section class="panel">

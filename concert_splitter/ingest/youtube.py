@@ -8,6 +8,7 @@ from typing import Any
 
 import yt_dlp
 
+from concert_splitter import progress
 from concert_splitter.config import Settings
 from concert_splitter.ingest.tools import IngestError
 
@@ -40,10 +41,24 @@ def ydl_options(job_dir: Path, settings: Settings) -> dict[str, Any]:
     }
 
 
+def _report(d: dict[str, Any], tracker: progress.Tracker) -> None:
+    if d.get("status") == "downloading":
+        tracker.step("Downloading the audio")
+        total = d.get("total_bytes") or d.get("total_bytes_estimate")
+        tracker.advance(d.get("downloaded_bytes") or 0, total, "bytes")
+    elif d.get("status") == "finished":
+        tracker.step("Download finished; saving the thumbnail and metadata")
+
+
 def download(url: str, job_dir: Path, settings: Settings) -> tuple[Path, dict[str, Any]]:
     """Download best audio for ``url``. Returns the media path and the source metadata."""
+    progress.step("Reading the video page (yt-dlp)")
+    options = ydl_options(job_dir, settings)
+    tracker = progress.current()  # the hook may run on yt-dlp's fragment threads
+    if tracker is not None:
+        options["progress_hooks"] = [lambda d: _report(d, tracker)]
     try:
-        with yt_dlp.YoutubeDL(ydl_options(job_dir, settings)) as ydl:
+        with yt_dlp.YoutubeDL(options) as ydl:
             info = ydl.extract_info(url, download=True)
     except yt_dlp.utils.YoutubeDLError as e:
         raise IngestError(f"yt-dlp failed for {url}: {e}") from e
