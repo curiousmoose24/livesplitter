@@ -1,6 +1,7 @@
 """Boundary alignment: choose song boundaries by aligning the priors with the signals (task 07).
 
-1. Evidence: ``b(t)`` in 0-1, the weighted mean of the boundary signals.
+1. Evidence: ``b(t)`` in 0-1, the weighted mean of the boundary signals, plus the sparse
+   ones (``cue_phrase``, task 13) times their weight.
 2. Candidates: the top-K peaks of ``b`` at least 20 s apart, plus known starts (and a
    coarse grid if the evidence is too sparse to place every cut).
 3. Mode A, N songs known: dynamic programming picks exactly N-1 cuts, minimizing
@@ -48,6 +49,10 @@ AGREE_S, DISAGREE_S = 5.0, 15.0  # off a known start: agrees ... disagrees
 CONF_BIAS, CONF_PEAK, CONF_MARGIN, CONF_KNOWN = -2.0, 4.0, 4.0, 1.5
 REASON_MIN = 0.3  # signals at least this high near a cut are listed as reasons
 REASON_WINDOW_S = 2.0
+# Sparse signals: 0 almost everywhere, meaning "nothing said here" rather than "no cut
+# here". Averaged in, they would dilute the dense ones (and every cut's confidence) by
+# their weight wherever they are 0, so they are added on top instead.
+ADDITIVE = frozenset({"cue_phrase"})
 
 _LABELS = {
     "applause": "applause",
@@ -153,12 +158,16 @@ def align(
 
 
 def evidence(signals: SignalSet, weights: dict[str, float]) -> np.ndarray:
-    """Weighted mean of the weighted signals that are present, clipped to 0-1."""
+    """Weighted mean of the dense signals present, plus each sparse one times its weight, in 0-1."""
     used = {name: w for name, w in weights.items() if w > 0 and name in signals}
-    if not used:
-        return np.zeros(signals.n_frames)
-    total = sum(w * np.clip(signals[name], 0.0, 1.0) for name, w in used.items())
-    return np.asarray(total, dtype=np.float64) / sum(used.values())
+    b = np.zeros(signals.n_frames)
+    dense = {name: w for name, w in used.items() if name not in ADDITIVE}
+    if dense:
+        b += sum(w * np.clip(signals[name], 0.0, 1.0) for name, w in dense.items())
+        b /= sum(dense.values())
+    for name in used.keys() & ADDITIVE:
+        b += used[name] * np.clip(signals[name], 0.0, 1.0)
+    return np.clip(b, 0.0, 1.0)
 
 
 def _clean(t: np.ndarray, duration_s: float) -> np.ndarray:

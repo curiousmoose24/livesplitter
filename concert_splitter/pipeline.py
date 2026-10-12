@@ -17,6 +17,7 @@ from concert_splitter.ingest import ingest
 from concert_splitter.log import stage_timer
 from concert_splitter.models import AudioAssets, Job, Priors, SignalSet, SplitPlan
 from concert_splitter.priors.online import build_priors
+from concert_splitter.signals.banter import banter_signals
 from concert_splitter.signals.events import sound_event_signals
 from concert_splitter.signals.structure import structure_signals
 
@@ -42,9 +43,14 @@ def analyze(
             priors = build_priors(assets, job, settings)
     with stage_timer(log, "signals", job_id=job.id):
         signals = compute_signals(assets, settings)
+    with stage_timer(log, "banter", job_id=job.id):
+        banter = banter_signals(assets, signals, priors, settings)
+        signals = signals.merge(banter.signals)
     with stage_timer(log, "decide", job_id=job.id):
         boundaries = align(priors, signals, assets.duration_s, settings)
-        plan = build_plan(job, priors, signals, boundaries, assets.duration_s, settings)
+        plan = build_plan(
+            job, priors, signals, boundaries, assets.duration_s, settings, hints=banter.hints
+        )
     return plan, assets
 
 

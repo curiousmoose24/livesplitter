@@ -31,3 +31,53 @@ Put this in `concert_splitter/signals/banter.py`.
 ## Acceptance criteria
 - On a fixture with TTS-generated speech ("thank you, this next one is called Blue Lights") between tones, the boundary lands after the speech, and the title hint is extracted.
 - Total Whisper time on a typical 2-hour show stays under 2 minutes on the GPU, because only short regions are transcribed.
+
+## Implementation notes
+- **Module:** `concert_splitter/signals/banter.py`.
+  - `banter_signals(assets, events, priors, settings) -> Banter(signals, hints)` runs after the signals stage, as its own `banter` stage in `pipeline.analyze`.
+  - `build_plan(..., hints=())` takes the hints (task 08's interface gained the optional argument).
+- **Regions:** `speech > 0.5` for ≥ 2 s, padded by 1 s, overlaps merged.
+  - Audio is read per region from the analysis WAV with soundfile and resampled to 16 kHz.
+- **Whisper call:** `small` by default, with `vad_filter`, word timestamps and `condition_on_previous_text=False`.
+  - `compression_ratio_threshold=None`: the ratio covers the whole 30 s window, and repeated talk ("thank you, thank you") made it re-decode at higher temperatures.
+- **Model:** downloads to `config_dir/models/whisper`.
+  - Compute type is `int8_float32` on CUDA (Pascal has no float16) and `int8` on the CPU.
+  - Whisper falls back to the CPU when `whisper_problem()` says CUDA is unusable.
+  - If faster-whisper is missing or the model can't load, the stage is skipped with a warning.
+  - `import torch` before CTranslate2 loads the cuBLAS/cuDNN wheels, so no `LD_LIBRARY_PATH` is needed outside the image.
+- **Confident text:** `avg_logprob > -1`, Whisper's "failed" threshold.
+  - `no_speech_prob` only counts with a low log-probability (Whisper's own rule), and `medium` gives 0.9 on clear speech.
+  - The compression ratio is not used (see above).
+- **Signals:**
+  - `banter`: 1 from the first to the last word of each confident utterance.
+  - `cue_phrase`: Gaussian bumps (σ 1 s). Height is the phrase's mean word probability × (1 − mean `music` under it), so sung phrases count little.
+    - Before-phrases bump at the end of the talk run (pauses < 2 s join): the song starts there.
+    - After-phrases bump where they are said.
+  - `gap_score` is raised to 1 − `music` over `banter`, so talk over the band (mid-song "sing it!") opens no gap. Task 05 weighs speech at 0.5 against music, so talk after the applause scored ~0.4. The gap then ended at the applause, and the cut landed before "this next one is called…".
+- **Phrase matching:** whole words, case and punctuation ignored ("1-2-3-4!" matches "1 2 3 4").
+  - Phrase lists are in config (`banter_cue_before` / `banter_cue_after`; add other languages there, with `whisper_language` empty to detect).
+- **Evidence (task 07):** `cue_phrase` is *added* to `b(t)` with weight 0.15 instead of averaged in (`align.ADDITIVE`).
+  - Averaged in, it diluted every other signal by 1/1.15 wherever nothing was said. That made the cue bump at the talk's end look like a rival peak, and lowered every cut's confidence by ~0.1–0.2.
+- **Task 08 changes:**
+  - No cut inside a run of talk (`talk_mask`, pauses < 2 s bridged): the snap window moves past the talk (cut at the gap's end) or before it (at its start).
+  - A hint belongs to the song where music next starts after it (+5 s), under every gap policy. Of several hints, the best-matched one wins; on a tie, the later one.
+- **Title hints:** named patterns ("called/titled/named X") and loose ones ("this is X", "here's X") are both in config.
+  - The title runs to the sentence's end, at most 8 words; all-lowercase titles are title-cased.
+  - Matching against setlist entries uses rapidfuzz `ratio`, ≥ 85. A named hint compares the entry against its first k−1…k+1 words, ignoring trailing chatter. A loose hint must match whole, so "this is one more song" is not the song "One".
+  - Loose hints without a match are dropped.
+- **Using the hints:**
+  - A song with no setlist entry and a named (or matched) hint takes that title, with confidence × 0.75 and reason `"title from banter"`.
+  - A hint for the same entry adds `"title confirmed by banter"`.
+  - A hint for another entry multiplies the cut before the song by 0.6, with a reason. Titles stay in setlist order.
+- **Cache:** the transcript is cached in `banter.json` next to the analysis WAV, keyed by WAV hash, model, compute type, language and regions. A re-run with new priors only redoes the matching.
+- **Fixture:** `tests/fixtures/audio/speech_tts.opus`, synthesized with Piper's public-domain LJ Speech voice.
+  - `tests/signals/test_banter_model.py` (slow; needs CNN14 and the Whisper model in `.models/`) covers the acceptance criterion with and without a setlist: the cut lands between the last word and the music, and the title is "Blue Lights".
+- **Measured on the GTX 1080:**
+  - Synthetic 117 min show: 24 talk breaks, 5.8 min of varied TTS talk.
+  - Banter stage: 12 s with `small`, 27 s with `medium`, model load included.
+  - All 23 cuts landed after the talk; boundary confidence 0.64–0.91 (0.57–0.68 without banter).
+  - 17 songs were titled from banter, each with the title announced before it.
+- **CPU fallback:** the banter stage on the same show took 47 s on the i5-12400F, with `small` at int8.
+- **In the image:** the GPU was passed through, with `PUID` 1001 and an empty `/config/models/whisper`.
+  - Whisper `small` downloaded there as 1001:1001 and ran on CUDA at `int8_float32`.
+  - The TTS fixture show exported as `01 - Track 01.flac` and `02 - Blue Lights.flac`.

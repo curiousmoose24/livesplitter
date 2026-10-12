@@ -9,6 +9,7 @@ import pytest
 from concert_splitter.config import FRAME_HOP_S, Settings
 from concert_splitter.decide import segments as sg
 from concert_splitter.models import Boundary, Job, Priors, SetlistEntry, SignalSet, SourceKind
+from concert_splitter.signals.banter import TitleHint
 
 HOP = FRAME_HOP_S
 # More seeds for a stress run: CS_PROP_SEEDS=10000 pytest -k random
@@ -296,3 +297,115 @@ def test_a_segue_cut_moves_only_to_the_nearest_dip() -> None:
     fx.quiet(202.5, -60)  # the quietest point in the window is 2.5 s away
     plan = _plan(fx, [200.0])
     assert abs(_edges(plan)[0] - 200.0) <= 0.3
+
+
+# ---------------------------------------------------------------------------
+# Banter (task 13)
+# ---------------------------------------------------------------------------
+
+
+def _with_talk(fx: Fixture, *spans: tuple[float, float]) -> SignalSet:
+    """Talk as the banter stage leaves it: ``banter`` set and ``gap_score`` raised."""
+    banter = np.zeros(len(fx.gap))
+    for a, b in spans:
+        banter[_f(a) : _f(b)] = 1.0
+    gap = np.maximum(fx.gap, banter)
+    return fx.signals.merge(SignalSet(signals={"banter": banter, "gap_score": gap}))
+
+
+def _talk_plan(signals: SignalSet, cuts: list[float], priors: Priors | None = None,
+               hints: list[TitleHint] | None = None, **settings: object):  # fmt: skip
+    bounds = [Boundary(time_s=t, confidence=0.9, reasons=["test"]) for t in cuts]
+    duration = signals.n_frames * HOP
+    return sg.build_plan(JOB, priors or Priors(), signals, bounds, duration, Settings(**settings),
+                         hints=hints or [])  # fmt: skip
+
+
+def _talk_after_applause() -> tuple[Fixture, SignalSet]:
+    """Applause 100-106, then talk 106-111 (gap_score too low for task 08's gap) with a
+    quiet pause at 108.5, then music from 111.5."""
+    fx = Fixture(300.0).gap_span(100, 106)
+    fx.rms[_f(106) : _f(111.5)] = -32.0
+    fx.music[_f(106) : _f(111.5)] = 0.05
+    fx.quiet(108.5, -60)  # the pause between two sentences: the quietest frame around
+    return fx, _with_talk(fx, (106, 108.3), (108.7, 111))
+
+
+def test_talk_after_the_applause_is_one_gap_with_it() -> None:
+    fx, signals = _talk_after_applause()
+    assert sg.gap_region(sg.gap_mask(fx.signals), 103.0, HOP, 3.0) == (_f(100), _f(106))
+    assert sg.gap_region(sg.gap_mask(signals), 103.0, HOP, 3.0) == (_f(100), _f(111))
+
+
+@pytest.mark.parametrize("policy", ["to_previous", "separate_if_long"])
+def test_a_cut_after_the_gap_never_splits_the_talk(policy: str) -> None:
+    _fx, signals = _talk_after_applause()
+    plan = _talk_plan(signals, [103.0], gap_policy=policy, banter_separate_min_s=5.0)
+    assert 111.0 <= _edges(plan)[-1] <= 111.5  # after the talk, not in its pause at 108.5
+
+
+def test_a_cut_at_the_gap_start_stays_before_the_talk() -> None:
+    fx = Fixture(300.0).gap_span(100, 112)
+    fx.quiet(101.0, -50).quiet(102.5, -60)  # quietest frame is inside the talk
+    signals = _with_talk(fx, (102.0, 108.0))
+    assert _edges(_talk_plan(signals, [105.0], gap_policy="to_next")) == [pytest.approx(101.05)]
+
+
+def test_clear_of_talk_moves_the_window_off_the_talk() -> None:
+    talk = np.zeros(200, dtype=bool)
+    talk[50:80] = True  # 5.0-8.0 s
+    assert sg.clear_of_talk(None, 6.0, 9.0, HOP, after=True) == (6.0, 9.0)
+    assert sg.clear_of_talk(talk, 9.0, 12.0, HOP, after=True) == (9.0, 12.0)
+    assert sg.clear_of_talk(talk, 6.0, 9.0, HOP, after=True) == pytest.approx((8.0, 9.0))
+    assert sg.clear_of_talk(talk, 6.0, 7.0, HOP, after=True) == pytest.approx((8.0, 8.1))
+    assert sg.clear_of_talk(talk, 4.0, 7.0, HOP, after=False) == pytest.approx((4.0, 5.0))
+    assert sg.clear_of_talk(talk, 6.0, 7.0, HOP, after=False) == pytest.approx((4.9, 5.0))
+
+
+def _hint(t: float, text: str, position: int | None = None, named: bool = True) -> TitleHint:
+    return TitleHint(time_s=t, text=text, named=named, entry_position=position,
+                     score=100.0 if position else 0.0)  # fmt: skip
+
+
+def test_an_announced_title_names_the_song_after_it_without_a_setlist() -> None:
+    _fx, signals = _talk_after_applause()
+    plan = _talk_plan(signals, [103.0], hints=[_hint(110.8, "Blue Lights")])
+    first, second = plan.segments
+    assert (first.title, second.title) == ("Track 01", "Blue Lights")
+    assert second.reasons == ["title from banter"]
+    assert second.confidence == pytest.approx(0.9 * sg.BANTER_TITLE_FACTOR)
+
+
+def test_a_loose_hint_without_an_entry_is_not_a_title() -> None:
+    _fx, signals = _talk_after_applause()
+    plan = _talk_plan(signals, [103.0], hints=[_hint(110.8, "great to be here", named=False)])
+    assert plan.segments[1].title == "Track 02"
+
+
+def test_an_announcement_of_the_planned_entry_confirms_it() -> None:
+    _fx, signals = _talk_after_applause()
+    priors = Priors(entries=_entries("Red Skies", "Blue Lights"))
+    plan = _talk_plan(signals, [103.0], priors, hints=[_hint(110.8, "Blue Lights", 2)])
+    assert plan.segments[1].title == "Blue Lights"
+    assert plan.segments[1].reasons == ["title confirmed by banter"]
+    assert plan.boundaries[0].confidence == pytest.approx(0.9)
+
+
+def test_an_announcement_of_another_entry_questions_the_cut() -> None:
+    _fx, signals = _talk_after_applause()
+    priors = Priors(entries=_entries("Red Skies", "Green Fields", "Blue Lights"))
+    plan = _talk_plan(signals, [103.0], priors, hints=[_hint(110.8, "Blue Lights", 3)])
+    assert plan.segments[1].title == "Green Fields"  # titles stay in setlist order
+    cut = plan.boundaries[0]
+    assert cut.confidence == pytest.approx(0.9 * sg.HINT_MISMATCH_FACTOR)
+    assert "banter announces entry 3 ('Blue Lights') before entry 2" in cut.reasons
+    assert plan.segments[1].confidence == pytest.approx(0.9 * sg.HINT_MISMATCH_FACTOR)
+
+
+def test_a_hint_goes_to_the_song_where_the_music_starts_under_every_policy() -> None:
+    for policy in ("to_previous", "to_next", "separate_if_long"):
+        _fx, signals = _talk_after_applause()
+        plan = _talk_plan(signals, [103.0], hints=[_hint(110.8, "Blue Lights")],
+                          gap_policy=policy, banter_separate_min_s=5.0)  # fmt: skip
+        songs = [s for s in plan.segments if s.kind == "song"]
+        assert [s.title for s in songs] == ["Track 01", "Blue Lights"], policy

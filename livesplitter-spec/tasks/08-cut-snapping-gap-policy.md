@@ -7,8 +7,10 @@ Turn the boundaries from task 07 into a final, contiguous list of `Segment`s wit
 Put this in `concert_splitter/decide/segments.py`, with one entry point:
 
 ```
-build_plan(job, priors, signals, boundaries, duration_s, settings) -> SplitPlan
+build_plan(job, priors, signals, boundaries, duration_s, settings, hints=()) -> SplitPlan
 ```
+
+`hints` are task 13's title hints (`signals.banter.TitleHint`); without them, nothing changes.
 
 1. **Gap regions.** Around each boundary, mark the contiguous region where `gap_score > 0.5` as that boundary's gap: applause, banter, or both.
 2. **Gap policy** (`settings.gap_policy`):

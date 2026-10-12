@@ -50,6 +50,12 @@ def test_evidence_is_the_weighted_mean_of_present_signals() -> None:
     np.testing.assert_allclose(al.evidence(clipped, {"novelty": 1.0}), [1.0, 0.0])
 
 
+def test_cue_phrases_add_to_the_evidence_without_diluting_it() -> None:
+    s = SignalSet(signals={"gap_score": [0.8, 0.8, 0.9], "cue_phrase": [0.0, 1.0, 1.0]})
+    b = al.evidence(s, {"gap_score": 0.4, "cue_phrase": 0.15})
+    np.testing.assert_allclose(b, [0.8, 0.95, 1.0])  # nothing said: as without cues
+
+
 def test_peak_candidates_keep_the_top_k_peaks_apart() -> None:
     b = np.zeros(1000)
     for i, h in ((100, 0.5), (150, 0.9), (600, 0.3), (900, 0.7)):

@@ -13,12 +13,19 @@ The boundaries from alignment become final cut points:
    and otherwise stays with its song; song segments shorter than ``min_song_s`` are merged
    across their weaker boundary. Segments always tile ``[0, duration]`` exactly.
 5. Songs get the setlist titles in order; extras are ``Track NN`` ("unlabeled").
+6. Banter (task 13): no cut inside transcribed talk. A title the band announces belongs
+   to the song where the music next starts. Without a setlist entry for that song, a
+   named title ("this one's called X") becomes its title ("title from banter"). When the
+   announcement matches a different entry than the one in that place, the cut before
+   the song loses confidence.
 """
 
 from __future__ import annotations
 
 import logging
 import time
+from bisect import bisect_right
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Literal
 
@@ -28,6 +35,7 @@ from scipy.signal import find_peaks
 
 from concert_splitter.config import Settings
 from concert_splitter.models import Boundary, Job, Priors, Segment, SignalSet, SplitPlan
+from concert_splitter.signals.banter import TitleHint
 
 log = logging.getLogger(__name__)
 
@@ -39,6 +47,10 @@ MUSIC_SMOOTH_S = 3.0
 MUSIC_SUSTAIN_S = 10.0  # music "starts" where the next 10 s are mostly music
 MUSIC_FRACTION = 0.8
 UNLABELED_FACTOR = 0.5  # confidence multiplier for "Track NN" songs
+BANTER_TITLE_FACTOR = 0.75  # ... for songs titled from banter
+HINT_MISMATCH_FACTOR = 0.6  # ... for a cut before a song announced as another entry
+TALK_BRIDGE_S = 2.0  # pauses shorter than this don't end a run of talk (no cut inside)
+HINT_INTO_SONG_S = 5.0  # a hint's song: the one playing this long after the music starts
 MIN_SPACING_S = 0.5  # cuts closer than this collapse into one
 BANTER_TITLE = "Banter"
 
@@ -62,17 +74,19 @@ def build_plan(
     boundaries: list[Boundary],
     duration_s: float,
     settings: Settings,
+    hints: Sequence[TitleHint] = (),
 ) -> SplitPlan:
     """Contiguous segments covering ``[0, duration_s]``, titled, with their final cuts."""
     t0 = time.perf_counter()
     hop = signals.frame_hop_s
     gaps = gap_mask(signals)
+    talk = talk_mask(signals)
     rms = signals["rms_db"].astype(np.float64) if "rms_db" in signals else None
 
     edges: list[Edge] = []
     for b in sorted(boundaries, key=lambda x: x.time_s):
         if 0.0 < b.time_s < duration_s:
-            edges.extend(place(b, gaps, rms, hop, duration_s, settings))
+            edges.extend(place(b, gaps, rms, hop, duration_s, settings, talk))
     edges = _dedupe(edges)
     kinds = _kinds(edges)
 
@@ -81,7 +95,9 @@ def build_plan(
         edges, kinds = _trim_ends(edges, kinds, music, signals, rms, duration_s, settings)
     edges, kinds, merged = _merge_short(edges, kinds, duration_s, settings.min_song_s)
 
-    segments = _segments(edges, kinds, priors, duration_s)
+    bounds = [0.0, *(e.time_s for e in edges), duration_s]
+    hint_for = hint_songs(hints, bounds, kinds, music, hop)
+    segments = _segments(edges, kinds, priors, duration_s, hint_for)
     plan = SplitPlan(
         job_id=job.id,
         segments=segments,
@@ -100,6 +116,7 @@ def build_plan(
             "n_banter": len(segments) - len(songs),
             "n_entries": len(priors.entries),
             "n_unlabeled": sum("unlabeled" in s.reasons for s in songs),
+            "n_banter_titles": sum("title from banter" in s.reasons for s in songs),
             "merged_short": merged,
             "min_confidence": round(min((s.confidence for s in segments), default=1.0), 3),
             "elapsed_s": round(time.perf_counter() - t0, 3),
@@ -122,10 +139,40 @@ def gap_mask(signals: SignalSet) -> np.ndarray | None:
     """Frames inside an applause/banter gap, with dips shorter than 1 s bridged."""
     if "gap_score" not in signals or signals.n_frames == 0:
         return None
-    mask = signals["gap_score"] > GAP_THRESHOLD
-    bridge = max(1, round(GAP_BRIDGE_S / signals.frame_hop_s))
+    return _bridge(signals["gap_score"] > GAP_THRESHOLD, GAP_BRIDGE_S, signals.frame_hop_s)
+
+
+def talk_mask(signals: SignalSet) -> np.ndarray | None:
+    """Runs of transcribed talk (task 13), pauses under 2 s bridged: no cut goes inside."""
+    if "banter" not in signals or signals.n_frames == 0:
+        return None
+    return _bridge(signals["banter"] > 0.5, TALK_BRIDGE_S, signals.frame_hop_s)
+
+
+def _bridge(mask: np.ndarray, bridge_s: float, hop: float) -> np.ndarray:
+    """``mask`` with its gaps shorter than ``bridge_s`` filled."""
+    bridge = max(1, round(bridge_s / hop))
     closed = binary_closing(np.pad(mask, bridge), structure=np.ones(bridge + 1, dtype=bool))
     return closed[bridge:-bridge] | mask
+
+
+def clear_of_talk(
+    talk: np.ndarray | None, lo_s: float, hi_s: float, hop: float, after: bool
+) -> tuple[float, float]:
+    """A snap window moved off the talk in it: past its end (``after``) or before its start."""
+    if talk is None:
+        return lo_s, hi_s
+    lo, hi = max(0, int(np.floor(lo_s / hop))), min(len(talk), int(np.ceil(hi_s / hop)))
+    inside = np.flatnonzero(talk[lo:hi]) + lo
+    if not len(inside):
+        return lo_s, hi_s
+    if after:
+        quiet = np.flatnonzero(~talk[inside[-1] :])
+        end = (inside[-1] + (quiet[0] if len(quiet) else len(talk) - inside[-1])) * hop
+        return max(lo_s, end), max(hi_s, end + hop)
+    quiet = np.flatnonzero(~talk[: inside[0]])
+    start = (quiet[-1] + 1 if len(quiet) else 0) * hop
+    return min(lo_s, start - hop), min(hi_s, start)
 
 
 def gap_region(mask: np.ndarray, t: float, hop: float, search_s: float) -> tuple[int, int] | None:
@@ -189,8 +236,12 @@ def place(
     hop: float,
     duration_s: float,
     settings: Settings,
+    talk: np.ndarray | None = None,
 ) -> list[Edge]:
-    """The cut(s) for one boundary under the gap policy (two around a separate banter)."""
+    """The cut(s) for one boundary under the gap policy (two around a separate banter).
+
+    A cut never goes inside a run of talk: "... this next one is called X" stays whole.
+    """
     w = settings.snap_window_s
     region = gap_region(gaps, b.time_s, hop, w) if gaps is not None else None
 
@@ -206,15 +257,18 @@ def place(
     gap = f"gap {z - a:.0f} s"
     policy = settings.gap_policy
     if policy == "separate_if_long" and z - a >= settings.banter_separate_min_s:
-        start = snap(rms, a, min(z, a + w), a, hop)
-        end = snap(rms, max(start + hop, z - w), z, z, hop)
+        start = snap(rms, *clear_of_talk(talk, a, min(z, a + w), hop, after=False), a, hop)
+        lo, hi = clear_of_talk(talk, max(start + hop, z - w), z, hop, after=True)
+        end = snap(rms, lo, hi, z, hop)
         return [
             edge(start, f"{gap}: banter starts", banter_after=True),
             edge(end, f"{gap}: banter ends"),
         ]
     if policy == "to_next":
-        return [edge(snap(rms, a, min(z, a + w), a, hop), f"{gap}: cut at its start")]
-    return [edge(snap(rms, max(a, z - w), z, z, hop), f"{gap}: cut at its end")]
+        lo, hi = clear_of_talk(talk, a, min(z, a + w), hop, after=False)
+        return [edge(snap(rms, lo, hi, a, hop), f"{gap}: cut at its start")]
+    lo, hi = clear_of_talk(talk, max(a, z - w), z, hop, after=True)
+    return [edge(snap(rms, lo, hi, z, hop), f"{gap}: cut at its end")]
 
 
 def _dedupe(edges: list[Edge]) -> list[Edge]:
@@ -344,28 +398,71 @@ def _merge_short(
     return edges, kinds, merged
 
 
+def hint_songs(
+    hints: Sequence[TitleHint],
+    bounds: list[float],
+    kinds: list[Kind],
+    music: np.ndarray | None,
+    hop: float,
+) -> dict[int, TitleHint]:
+    """Segment index → the announcement for that song (best one if several)."""
+    out: dict[int, TitleHint] = {}
+    for h in hints:
+        t = h.time_s
+        if music is not None:
+            after = np.flatnonzero(music[min(len(music), round(t / hop)) :])
+            t += after[0] * hop if len(after) else 0.0
+        i = min(bisect_right(bounds, t + HINT_INTO_SONG_S) - 1, len(kinds) - 1)
+        while i < len(kinds) and kinds[i] != "song":
+            i += 1
+        if i == len(kinds):
+            continue
+        rank = (h.entry_position is not None, h.named, h.score)
+        best = out.get(i)  # ties: the later one, said closer to the music
+        if best is None or rank >= (best.entry_position is not None, best.named, best.score):
+            out[i] = h
+    return out
+
+
 def _segments(
-    edges: list[Edge], kinds: list[Kind], priors: Priors, duration_s: float
+    edges: list[Edge],
+    kinds: list[Kind],
+    priors: Priors,
+    duration_s: float,
+    hint_for: dict[int, TitleHint] | None = None,
 ) -> list[Segment]:
+    hint_for = hint_for or {}
     bounds = [0.0, *(e.time_s for e in edges), duration_s]
-    conf = [1.0, *(e.confidence for e in edges), 1.0]
     titles = iter(priors.entries)
     out: list[Segment] = []
     n_song = 0
+    plans: list[tuple[str, float, list[str]]] = []  # title, confidence factor, reasons
     for i, kind in enumerate(kinds):
-        confidence = min(conf[i], conf[i + 1])
-        reasons: list[str] = []
         if kind == "banter":
-            title = BANTER_TITLE
+            plans.append((BANTER_TITLE, 1.0, []))
+            continue
+        n_song += 1
+        entry = next(titles, None)
+        hint = hint_for.get(i)
+        if entry is not None:
+            reasons: list[str] = []
+            if hint is not None and hint.entry_position is not None:
+                if hint.entry_position == entry.position:
+                    reasons.append("title confirmed by banter")
+                elif i > 0:  # the cut before it is probably off by a song
+                    e = edges[i - 1]
+                    e.confidence *= HINT_MISMATCH_FACTOR
+                    e.reasons.append(
+                        f"banter announces entry {hint.entry_position} ({hint.text!r}) "
+                        f"before entry {entry.position}"
+                    )
+            plans.append((entry.title, 1.0, reasons))
+        elif hint is not None and (hint.named or hint.entry_position is not None):
+            plans.append((hint.text, BANTER_TITLE_FACTOR, ["title from banter"]))
         else:
-            n_song += 1
-            entry = next(titles, None)
-            if entry is not None:
-                title = entry.title
-            else:
-                title = f"Track {n_song:02d}"
-                confidence *= UNLABELED_FACTOR
-                reasons.append("unlabeled")
+            plans.append((f"Track {n_song:02d}", UNLABELED_FACTOR, ["unlabeled"]))
+    conf = [1.0, *(e.confidence for e in edges), 1.0]  # after the hints lowered some
+    for i, (kind, (title, factor, reasons)) in enumerate(zip(kinds, plans, strict=True)):
         out.append(
             Segment(
                 index=i,
@@ -373,7 +470,7 @@ def _segments(
                 end_s=bounds[i + 1],
                 kind=kind,
                 title=title,
-                confidence=confidence,
+                confidence=min(conf[i], conf[i + 1]) * factor,
                 reasons=reasons,
             )
         )

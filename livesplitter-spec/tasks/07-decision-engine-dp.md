@@ -69,7 +69,7 @@ Map the combination into 0–1 with a logistic function. Record `reasons`, for e
 
 ## Implementation notes
 - `align` returns the interior cuts only. 0 and `duration_s` are implied, and task 08 builds the segments from them.
-- The weights live in config as `align_weights`, a dict keyed by signal name, e.g. `CS_ALIGN_WEIGHTS='{"gap_score":0.4,...}'`. Task 13 adds `"cue_phrase": 0.15` there. `b(t)` is the weighted mean over the signals that are present.
+- The weights live in config as `align_weights`, a dict keyed by signal name, e.g. `CS_ALIGN_WEIGHTS='{"gap_score":0.4,...}'`. Task 13 adds `"cue_phrase": 0.15` there. `b(t)` is the weighted mean over the signals that are present, except that sparse signals (`cue_phrase`, 0 wherever nothing was said) are added on top with their weight rather than averaged in, so they never dilute the others.
 - Candidates are the top-K peaks of `b`, the known starts, and the song starts implied by the expected lengths. A 30 s grid is added only when there are too few of these.
 - Expected lengths are rescaled so that together they fill the recording, clamped to ×0.5–×2. Live versions run long, and segments also hold the applause, so only the relative lengths are trusted. The length penalty is the squared log-ratio, plus `2×` the squared excess beyond `±duration_tolerance`, times `align_lambda_len = 0.6`. On simulated shows this rejects a strong mid-song crowd cheer in favor of a weak segue, and still places every cut correctly when per-song durations are off by up to ±50%.
 - `min_song_s` is a large finite penalty rather than infinite, so there is always a solution.

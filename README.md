@@ -37,6 +37,19 @@ it. `cs serve` processes one job at a time (the GPU is never shared). Files drop
 `.failed/` when finished. Jobs live in `config_dir/jobs.db` (SQLite, keep it on the SSD),
 with a log per job in `config_dir/logs/`.
 
+### Stage banter
+
+Where the sound-event tagger hears speech for at least 2 s, faster-whisper transcribes
+it (only there: a 2 h show with ~6 min of talk takes ~15 s on the GTX 1080 with
+`small`). "Thank you", "this next one", count-ins and the like pull cuts toward the
+talk's end, a cut never splits the talk, and "this one's called X" titles the next song
+when there is no setlist entry for it ("title from banter"), or questions the cut before
+it when the band announces a different entry. Settings: `CS_BANTER_ENABLED`,
+`CS_WHISPER_MODEL` (`small`/`medium`), `CS_WHISPER_LANGUAGE` (`en`; empty to detect),
+and the phrase lists `CS_BANTER_CUE_BEFORE` / `CS_BANTER_CUE_AFTER` (JSON) for other
+languages. The model downloads to `config_dir/models/whisper` on first use; without
+network or faster-whisper the stage is skipped.
+
 API: `POST /jobs {"source", "overrides"?, "auto_export"?}`, `GET /jobs`,
 `GET /jobs/{id}` (with the plan), `POST /jobs/{id}/plan`, `POST /jobs/{id}/export`,
 `POST /jobs/{id}/rerun`, `DELETE /jobs/{id}`, `GET /jobs/{id}/log`, `GET /health`,
@@ -135,4 +148,6 @@ move albums into the library yourself.
   Pretrained Audio Neural Networks for Audio Pattern Recognition" (2020). Network code
   adapted from https://github.com/qiuqiangkong/audioset_tagging_cnn (MIT); weights from
   https://zenodo.org/records/3987831 (CC BY 4.0).
+- Banter uses [faster-whisper](https://github.com/SYSTRAN/faster-whisper) (MIT) with
+  OpenAI's Whisper models (MIT) as converted by Systran, downloaded on first use.
 - Test audio: see `tests/fixtures/audio/README.md`.

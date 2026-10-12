@@ -45,3 +45,14 @@ def test_blank_setlistfm_key_means_none(monkeypatch: pytest.MonkeyPatch) -> None
     assert Settings().setlistfm_api_key is None
     monkeypatch.setenv("CS_SETLISTFM_API_KEY", "abc")
     assert Settings().setlistfm_api_key.get_secret_value() == "abc"
+
+
+def test_blank_whisper_language_means_detect(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert Settings().whisper_language == "en"
+    monkeypatch.setenv("CS_WHISPER_LANGUAGE", "")
+    assert Settings().whisper_language is None
+
+
+def test_phrase_lists_come_from_json(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("CS_BANTER_CUE_AFTER", '["merci", "danke"]')
+    assert Settings().banter_cue_after == ["merci", "danke"]

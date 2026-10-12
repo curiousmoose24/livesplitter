@@ -93,8 +93,42 @@ class Settings(BaseSettings):
     silence_threshold_db: float = Field(default=-35.0, le=0.0)
     silence_min_s: float = Field(default=0.5, gt=0.0)
 
+    # Stage banter (task 13): faster-whisper on the speech-heavy stretches only.
+    banter_enabled: bool = True
+    whisper_model: str = "small"  # or "medium"; downloaded to config_dir/models/whisper
+    # None = auto: int8_float32 on CUDA (Pascal has no float16), int8 on the CPU.
+    whisper_compute_type: str | None = None
+    whisper_language: str | None = "en"  # None = detect per stretch (short clips: unreliable)
+    banter_speech_threshold: float = Field(default=0.5, ge=0.0, le=1.0)
+    banter_min_speech_s: float = Field(default=2.0, ge=0.0)
+    banter_pad_s: float = Field(default=1.0, ge=0.0)
+    # Phrases (case-insensitive, whole words, punctuation ignored) that come right before a
+    # song starts / right after one ends. Add other languages' phrases here.
+    banter_cue_before: list[str] = Field(
+        default_factory=lambda: [
+            "this next one", "next one", "this one's called", "this one is called",
+            "this is a song", "this song is", "this song's called", "here's",
+            "one two three four", "1 2 3 4",
+        ]
+    )  # fmt: skip
+    banter_cue_after: list[str] = Field(
+        default_factory=lambda: ["thank you", "thanks", "goodnight", "good night"]
+    )
+    # Regexes with a ``title`` group, matched against what was said. Named titles may
+    # become a song's title without a setlist; loose ones only confirm a setlist entry.
+    banter_title_patterns: list[str] = Field(
+        default_factory=lambda: [r"\b(?:called|titled|named)\s+(?P<title>.+)"]
+    )
+    banter_title_patterns_loose: list[str] = Field(
+        default_factory=lambda: [
+            r"\bthis (?:next )?(?:one|song|tune)(?: is|'s)\s+(?P<title>.+)",
+            r"\b(?:this is|here's|here is)\s+(?P<title>.+)",
+        ]
+    )
+    banter_title_min_score: float = Field(default=85.0, ge=0.0, le=100.0)  # vs setlist titles
+
     # Boundary alignment (task 07). Evidence curve b(t) = Σ weight·signal / Σ weight, over
-    # the signals present; keys are signal names (task 13 adds "cue_phrase").
+    # the signals present; keys are signal names.
     align_weights: dict[str, float] = Field(
         default_factory=lambda: {
             "gap_score": 0.4,
@@ -103,6 +137,7 @@ class Settings(BaseSettings):
             "key_change": 0.1,
             "energy_dip": 0.1,
             "silence": 0.1,
+            "cue_phrase": 0.15,  # task 13; only present when there was banter to transcribe
         }
     )
     align_lambda_len: float = Field(default=0.6, ge=0.0)  # weight of the song-length prior
@@ -121,10 +156,11 @@ class Settings(BaseSettings):
     # Hardware
     device: Device = "auto"
 
-    @field_validator("setlistfm_api_key", mode="before")
+    @field_validator("setlistfm_api_key", "whisper_language", "whisper_compute_type", mode="before")
     @classmethod
-    def _blank_key_is_unset(cls, value: Any) -> Any:
-        # Compose passes an unset ${SETLISTFM_API_KEY} as "": that means no key.
+    def _blank_is_unset(cls, value: Any) -> Any:
+        # Compose passes an unset ${SETLISTFM_API_KEY} as "": that means no key (and an
+        # empty CS_WHISPER_LANGUAGE means "detect it").
         return None if isinstance(value, str) and not value.strip() else value
 
     @property
