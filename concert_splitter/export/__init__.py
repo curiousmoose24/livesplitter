@@ -26,6 +26,7 @@ from concert_splitter.export.cut import CutPlan, cut_tracks, plan_cut
 from concert_splitter.export.layout import (
     UNKNOWN_ARTIST,
     Album,
+    as_exported,
     cue_sheet,
     exported,
     mbid_for,
@@ -41,6 +42,10 @@ log = logging.getLogger(__name__)
 
 PLAN_FILE = "plan.json"
 COVER_FILE = "cover.jpg"
+# In the job's work folder (next to the analysis WAV): the covers chosen in review.
+COVER_ALBUM = "cover-album"  # .jpg / .png, from the Cover Art Archive
+COVER_ALBUM_INFO = "cover-album.json"  # which album it is (priors.coverart.AlbumCover)
+COVER_UPLOAD = "cover-file"  # .jpg / .png / .webp ..., uploaded by the user
 # An edited plan may end a little off the probed duration; more than this is an error.
 END_TOLERANCE_S = 1.0
 
@@ -59,6 +64,7 @@ def export(
     """
     t0 = time.perf_counter()
     check_plan(plan, assets.duration_s)
+    saved, plan = plan, as_exported(plan)  # talk in songs: merged into them (plan.json: as is)
     album = _album(plan, assets)
     try:
         cut = plan_cut(assets.source_audio, assets.duration_s, settings.exact_lossy_cuts,
@@ -75,7 +81,7 @@ def export(
     tmp = Path(tempfile.mkdtemp(prefix=".cs-export-", dir=artist_dir))
     try:
         tmp.chmod(0o755)
-        names, cut = _write_album(plan, assets, settings, album, cut, tmp)
+        names, cut = _write_album(plan, assets, settings, album, cut, tmp, saved)
         progress.step(f"Moving the album into {artist_dir.name}/")
         final = _move_into_place(tmp, target, overwrite)
     except BaseException:
@@ -135,6 +141,7 @@ def _write_album(
     album: Album,
     cut: CutPlan,
     folder: Path,
+    saved: SplitPlan | None = None,
 ) -> tuple[list[str], CutPlan]:
     segs = plan.segments
     kept = exported(plan)
@@ -153,7 +160,7 @@ def _write_album(
         raise ExportError(f"cutting failed: {e}") from e
     names = [out.name for out in outputs if out is not None]
 
-    cover = _cover(assets)
+    cover = _cover(plan, assets)
     mbids = mbid_for(plan)
     meta = assets.source_meta
     comment = meta.get("webpage_url") or Path(str(meta.get("source") or assets.source_audio)).name
@@ -176,20 +183,45 @@ def _write_album(
         (folder / COVER_FILE).write_bytes(cover.data)
     cue = cue_sheet(plan, album, assets.source_audio.name, settings.export_genre)
     (folder / f"{album.folder}.cue").write_text(cue, encoding="utf-8")
-    (folder / PLAN_FILE).write_text(plan.model_dump_json(indent=2), encoding="utf-8")
+    # the plan as edited: re-split, it gives the same tracks, and the talk can still go back
+    (folder / PLAN_FILE).write_text((saved or plan).model_dump_json(indent=2), encoding="utf-8")
     return names, cut
 
 
-def _cover(assets: AudioAssets) -> Cover | None:
-    """The source's thumbnail (YouTube, converted to JPEG at download) as square album
-    art, if there is one."""
-    path = assets.source_meta.get("thumbnail")
-    if not path:
+def stored_cover(job_dir: Path, stem: str) -> Path | None:
+    """The cover saved as ``stem.<ext>`` in the job's work folder, if any."""
+    found = sorted(p for p in job_dir.glob(f"{stem}.*") if p.suffix not in (".json", ".part"))
+    return found[0] if found else None
+
+
+def cover_source(plan: SplitPlan, assets: AudioAssets) -> Path | None:
+    """The picture the plan's cover choice means (see ``models.CoverChoice``).
+
+    An album cover or upload that isn't there (chosen through the API without fetching
+    it, or the work folder was cleaned) falls back to the thumbnail, with a warning.
+    """
+    thumbnail = assets.source_meta.get("thumbnail")
+    if plan.cover == "none":
+        return None
+    if plan.cover in ("album", "file"):
+        stem = COVER_ALBUM if plan.cover == "album" else COVER_UPLOAD
+        if (path := stored_cover(assets.analysis_wav.parent, stem)) is not None:
+            return path
+        log.warning("chosen cover art is missing, using the thumbnail",
+                    extra={"cover": plan.cover, "job_id": plan.job_id})  # fmt: skip
+    return Path(thumbnail) if thumbnail else None
+
+
+def _cover(plan: SplitPlan, assets: AudioAssets) -> Cover | None:
+    """The chosen cover art (default: the source's thumbnail, YouTube's converted to JPEG
+    at download) as square album art, if there is one."""
+    path = cover_source(plan, assets)
+    if path is None:
         return None
     try:
-        return square_cover(Path(path))
+        return square_cover(path)
     except OSError:
-        log.warning("thumbnail unreadable, no cover art", extra={"path": path})
+        log.warning("cover art unreadable, no cover art", extra={"path": str(path)})
         return None
 
 

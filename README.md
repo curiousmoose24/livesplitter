@@ -194,7 +194,9 @@ and removing that one goes back to the `.env` key. The key is never shown again 
 ## Output and beets
 
 Albums are written to `output_dir/<Artist>/<YYYY-MM-DD> - <Venue>/<NN> - <Title>.<ext>`,
-with `cover.jpg` (the YouTube thumbnail, black bars trimmed and padded square), a `.cue`
+with `cover.jpg` (by default the YouTube thumbnail; a job's **Cover art** menu can pick the
+album's cover from MusicBrainz / the Cover Art Archive, a picture of your own, or none;
+black bars trimmed and padded square), a `.cue`
 sheet over the original recording and `plan.json` (re-split
 without re-analyzing). FLAC and other lossless sources are cut sample-exactly; MP3, AAC,
 Opus and Vorbis are stream-copied with cuts on codec frames. No packet is lost, but decoders

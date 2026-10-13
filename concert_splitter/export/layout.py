@@ -109,6 +109,59 @@ def cue_sheet(plan: SplitPlan, album: Album, source_name: str, genre: str) -> st
     return "\n".join(lines) + "\n"
 
 
+def track_groups(plan: SplitPlan) -> list[list[int]]:
+    """The segment indexes each exported track is made of, in order (deleted ones: none).
+
+    ``talk == "separate"``: one track per kept segment. ``"in_songs"``: in each run of
+    kept segments that follow one another (a deleted one breaks the run: a track is one
+    stretch of audio), each song takes the talk after it, and the first song the talk
+    before it too. A run without a song keeps its talk as tracks of its own.
+    ``ui/static/plan.js`` (``trackGroups``) mirrors this.
+    """
+    segs = plan.segments
+    runs: list[list[int]] = []
+    for i, s in enumerate(segs):
+        if s.skip:
+            continue
+        if runs and runs[-1][-1] == i - 1:
+            runs[-1].append(i)
+        else:
+            runs.append([i])
+    groups: list[list[int]] = []
+    for run in runs:
+        songs = [i for i in run if segs[i].kind == "song"]
+        if plan.talk != "in_songs" or not songs:
+            groups.extend([i] for i in run)
+            continue
+        starts = [run[0], *songs[1:]]  # the first song's track starts at the run's start
+        for a, b in zip(starts, [*starts[1:], run[-1] + 1], strict=True):
+            groups.append(list(range(a, b)))
+    return groups
+
+
+def as_exported(plan: SplitPlan) -> SplitPlan:
+    """The plan with each track one segment (``track_groups``): talk in songs merged into
+    them, deleted segments kept as they are. What the cutting, tags and cue sheet use."""
+    if plan.talk != "in_songs":
+        return plan
+    segs = plan.segments
+    kept = {i: g for g in track_groups(plan) for i in g[:1]}
+    out: list[Segment] = []
+    i = 0
+    while i < len(segs):
+        if i in kept:
+            group = kept[i]
+            # the track is its song (title, tags), stretched over the talk it took in
+            song = next((segs[k] for k in group if segs[k].kind == "song"), segs[group[0]])
+            span = {"start_s": segs[group[0]].start_s, "end_s": segs[group[-1]].end_s}
+            out.append(song.model_copy(update={"index": len(out), **span}))
+            i = group[-1] + 1
+        else:  # deleted
+            out.append(segs[i].model_copy(update={"index": len(out)}))
+            i += 1
+    return plan.model_copy(update={"segments": out, "talk": "separate"})
+
+
 def exported(plan: SplitPlan) -> list[Segment]:
     """The segments that become tracks: all but the ones deleted in review."""
     return [s for s in plan.segments if not s.skip]

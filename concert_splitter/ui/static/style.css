@@ -44,6 +44,32 @@ body {
 
 main { max-width: 1100px; margin: 0 auto; padding: 16px; }
 
+/* a job's review page inside its row on the job list */
+html.embed main { max-width: none; padding: 12px; }
+html.embed main > header { display: none; }
+html.embed body { background: transparent; } /* the job list's blurred cover shows through */
+html.embed .panel { background: color-mix(in srgb, var(--panel) 72%, transparent); }
+tr.review-row > td { padding: 0; }
+.review-wrap {
+  position: relative; overflow: hidden; height: 0; margin-bottom: 12px;
+  border-radius: 10px; background: var(--bg); transition: height 0.32s ease;
+}
+.review-wrap.closing { margin-bottom: 0; transition: height 0.32s ease, margin 0.32s ease; }
+.review-wrap .backdrop {
+  position: absolute; inset: -60px; /* blur bleeds at the edges: cut off past them */
+  background: center / cover no-repeat; filter: blur(40px) saturate(1.4);
+  opacity: 0; transition: opacity 0.5s ease;
+}
+.review-wrap .backdrop.shown { opacity: 0.6; }
+@media (prefers-color-scheme: dark) { .review-wrap .backdrop.shown { opacity: 0.45; } }
+.review-frame { position: relative; display: block; width: 100%; height: 480px; border: 0; }
+@media (prefers-reduced-motion: reduce) {
+  .review-wrap, .review-wrap.closing, .review-wrap .backdrop, .chevron { transition: none; }
+}
+table.jobs tr.open > td { background: var(--chip); border-bottom: 0; }
+.chevron { display: inline-block; width: 1em; color: var(--muted); transition: transform 0.15s; }
+tr.open .chevron { transform: rotate(90deg); }
+
 h1 { font-size: 1.3rem; margin: 0; }
 h2 { font-size: 1.05rem; margin: 0 0 8px; }
 
@@ -129,6 +155,40 @@ table.jobs td.num { font-variant-numeric: tabular-nums; }
 table.jobs tr.clickable { cursor: pointer; }
 table.jobs tr.clickable:hover { background: var(--chip); }
 .source { overflow-wrap: anywhere; }
+table.jobs td.link { white-space: nowrap; }
+button.copy { min-width: 32px; padding: 4px 8px; }
+table.jobs td.status { white-space: nowrap; }
+button.trash { min-width: 28px; min-height: 26px; padding: 2px 6px; margin-left: 6px;
+               background: transparent; border-color: transparent; color: var(--muted); vertical-align: middle; }
+button.trash:hover:not(:disabled) { color: var(--low); border-color: var(--low); background: var(--low-bg); }
+button.trash:disabled { opacity: 0.35; cursor: default; }
+table.jobs tr.removing { opacity: 0; transition: opacity 0.2s; }
+.actions.bulk { margin-bottom: 10px; }
+.talk-mode { display: inline-flex; margin-left: auto; }
+.talk-mode button { border-radius: 0; }
+.talk-mode button:first-child { border-radius: 6px 0 0 6px; }
+.talk-mode button:last-child { border-radius: 0 6px 6px 0; margin-left: -1px; }
+.talk-mode button[aria-pressed="true"] { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
+.chip.joined { background: var(--chip); color: var(--muted); }
+.cover-row { display: flex; gap: 12px; align-items: center; margin-top: 12px; }
+.cover-img { width: 88px; height: 88px; object-fit: cover; border-radius: 6px; border: 1px solid var(--line); }
+.cover-pick { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.cover-pick label { display: flex; flex-direction: column; gap: 2px; font-size: 0.85rem; color: var(--muted); }
+.seek { display: inline-flex; flex-wrap: wrap; gap: 2px; }
+.seek button { min-width: 2.6em; padding-inline: 6px; font-variant-numeric: tabular-nums; }
+.bubble {
+  position: absolute; z-index: 10; pointer-events: none;
+  padding: 4px 10px; border-radius: 6px; font-size: 0.85rem; white-space: nowrap;
+  background: var(--text); color: var(--bg); box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
+  opacity: 0; transform: translateY(4px); transition: opacity 0.15s, transform 0.15s;
+}
+.bubble.shown { opacity: 1; transform: none; }
+.bubble.error { background: var(--low); color: #fff; }
+.bubble::after { /* the pointer down to the button */
+  content: ""; position: absolute; left: 50%; bottom: -5px; margin-left: -5px;
+  border: 5px solid transparent; border-bottom: 0; border-top-color: var(--text);
+}
+.bubble.error::after { border-top-color: var(--low); }
 
 .drop {
   display: flex;

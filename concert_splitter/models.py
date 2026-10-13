@@ -235,8 +235,19 @@ class Segment(BaseModel):
         return self
 
 
+# The album's cover art, chosen in review: the source's thumbnail (YouTube), the album's
+# cover from MusicBrainz / the Cover Art Archive, a picture the user uploaded, or none.
+CoverChoice = Literal["thumbnail", "album", "file", "none"]
+# How talk (banter segments: intro, between songs, outro) is exported: as tracks of its
+# own, or as part of the song before it (an intro: the song after it). The plan keeps the
+# segments either way, so the choice can be changed back.
+TalkMode = Literal["separate", "in_songs"]
+
+
 class SplitPlan(BaseModel):
     job_id: str
     segments: list[Segment] = Field(default_factory=list)
     boundaries: list[Boundary] = Field(default_factory=list)
     priors: Priors
+    cover: CoverChoice | None = None  # None: the thumbnail if there is one (as "thumbnail")
+    talk: TalkMode = "separate"

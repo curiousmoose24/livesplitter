@@ -542,3 +542,102 @@ def test_the_cue_sheet_marks_a_deleted_ending() -> None:
     cue = layout.cue_sheet(plan, layout.Album.from_priors(PRIORS), "show.flac", "Live")
     assert cue.splitlines()[-1] == f"REM DELETED_FROM {layout.cue_time(19.1)}"
     assert "TRACK 03" not in cue
+
+
+# --- the cover art choice -------------------------------------------------------------------
+
+
+def _picture(path: Path, color: str, size: str) -> Path:
+    ffmpeg("-f", "lavfi", "-i", f"color={color}:s={size}", "-frames:v", "1", str(path))
+    return path
+
+
+def _center_rgb(jpeg: Path) -> tuple[int, ...]:
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(jpeg), "-vf", "crop=2:2",
+                          "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
+                         capture_output=True, check=True).stdout  # fmt: skip
+    return tuple(raw[:3])
+
+
+@pytest.mark.parametrize(
+    ("choice", "want"),
+    [(None, "red"), ("thumbnail", "red"), ("file", "blue"), ("album", "green"), ("none", None)],
+)
+def test_the_chosen_cover_is_embedded(tmp_path: Path, choice: str | None, want: str | None) -> None:
+    job = tmp_path / "work" / "job1"  # the job's work folder: next to its analysis WAV
+    job.mkdir(parents=True)
+    src = source(job, "show.flac", "-c:a", "flac", seconds=10)
+    thumb = _picture(job / "thumbnail.jpg", "red", "64x36")
+    _picture(job / f"{ex.COVER_UPLOAD}.png", "blue", "40x40")  # a square PNG: re-encoded
+    _picture(job / f"{ex.COVER_ALBUM}.jpg", "0x00ff00", "50x50")
+    a = assets_for(src, {"title": "Show", "thumbnail": str(thumb)})
+    plan = plan_for(a.duration_s, [5.0], ["One", "Two"]).model_copy(update={"cover": choice})
+    tracks = ex.export(plan, a, settings(tmp_path))
+    cover = tracks[0].parent / "cover.jpg"
+    assert _tags_of(tracks[0])["cover"] == ("0" if want is None else "1")
+    if want is None:
+        assert not cover.exists()
+        return
+    assert cover.read_bytes()[:2] == b"\xff\xd8"  # JPEG, whatever it was
+    r, g, b = _center_rgb(cover)
+    assert {"red": r, "green": g, "blue": b}[want] > 200
+
+
+def test_a_chosen_cover_that_is_missing_falls_back_to_the_thumbnail(tmp_path: Path) -> None:
+    job = tmp_path / "job1"
+    job.mkdir()
+    src = source(job, "show.flac", "-c:a", "flac", seconds=10)
+    thumb = _picture(job / "thumbnail.jpg", "red", "64x36")
+    a = assets_for(src, {"title": "Show", "thumbnail": str(thumb)})
+    for choice in ("album", "file"):
+        plan = plan_for(a.duration_s, [5.0], ["One", "Two"]).model_copy(update={"cover": choice})
+        assert ex.cover_source(plan, a) == thumb
+    no_thumb = assets_for(src, {"title": "Show"})
+    assert ex.cover_source(plan.model_copy(update={"cover": None}), no_thumb) is None
+
+
+# --- talk in songs ----------------------------------------------------------------------
+
+TALK_CASES = json.loads(
+    (Path(__file__).parents[1] / "talk_cases.json").read_text()
+)  # + plan.test.mjs
+
+
+def _talk_plan(codes: list[str], talk: str) -> SplitPlan:
+    """``"s"``/``"b"``: song/banter, ``"-"``: deleted; 10 s each."""
+    segs = [
+        Segment(index=i, start_s=10.0 * i, end_s=10.0 * (i + 1), title=f"T{i}", confidence=1.0,
+                kind="song" if c[0] == "s" else "banter", skip=c.endswith("-"))
+        for i, c in enumerate(codes)
+    ]  # fmt: skip
+    return SplitPlan(job_id="j", segments=segs, priors=PRIORS, talk=talk)
+
+
+@pytest.mark.parametrize("case", TALK_CASES, ids=[c["name"] for c in TALK_CASES])
+def test_track_groups(case: dict) -> None:
+    assert layout.track_groups(_talk_plan(case["segs"], "in_songs")) == case["in_songs"]
+    separate = [[i] for i, c in enumerate(case["segs"]) if not c.endswith("-")]
+    assert layout.track_groups(_talk_plan(case["segs"], "separate")) == separate
+
+
+def test_talk_in_songs_is_exported_inside_them(tmp_path: Path) -> None:
+    src = source(tmp_path, "show.flac", "-c:a", "flac", seconds=30)
+    a = assets_for(src)
+    titles = ["Intro", "One", "Talk", "Two", "Outro"]
+    cuts = [3.0, 12.0, 15.0, 27.0]
+    plan = plan_for(
+        a.duration_s, cuts, titles, kinds=["banter", "song", "banter", "song", "banter"]
+    )
+    plan = plan.model_copy(update={"talk": "in_songs"})
+    tracks = ex.export(plan, a, settings(tmp_path))
+    assert [t.name for t in tracks] == ["01 - One.flac", "02 - Two.flac"]
+    lengths = [float(probe_json(t, "format=duration")["format"]["duration"]) for t in tracks]
+    assert lengths == pytest.approx([15.0, a.duration_s - 15.0], abs=0.001)  # gapless, all of it
+    assert [_tags_of(t)["track"] for t in tracks] == ["1/2", "2/2"]
+    album = tracks[0].parent
+    saved = SplitPlan.model_validate_json((album / "plan.json").read_text())
+    assert saved.talk == "in_songs" and len(saved.segments) == 5  # as edited: can go back
+    cue = next(album.glob("*.cue")).read_text()
+    assert cue.count("TRACK") == 2 and "Intro" not in cue
+    assert [x.strip() for x in cue.splitlines() if "INDEX" in x] == [
+        "INDEX 01 00:00:00", f"INDEX 01 {layout.cue_time(15.0)}"]  # fmt: skip

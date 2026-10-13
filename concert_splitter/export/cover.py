@@ -1,4 +1,5 @@
-"""Album art from the source's thumbnail: black bars trimmed, padded to a square.
+"""Album art (the source's thumbnail, an album cover, an upload): black bars trimmed,
+padded to a square, as JPEG.
 
 YouTube thumbnails are 16:9, often with the video's own letterbox or pillarbox bars
 baked in. Players show album art square and crop the middle, which on a stage shot cuts
@@ -28,6 +29,7 @@ BAR_SKEW_PX = 4
 BAR_SKEW_FRACTION = 0.02
 MAX_BARS_FRACTION = 0.5  # of the width or height; more is a dark picture, not bars
 JPEG_QUALITY = 2  # ffmpeg -q:v, 2 (best) .. 31
+JPEG_MAGIC = b"\xff\xd8"  # anything else (a PNG, WebP upload) is re-encoded: covers are JPEG
 
 
 @dataclass(frozen=True)
@@ -96,8 +98,8 @@ def square_cover(path: Path) -> Cover:
 
     area = picture_area(gray)
     side = max(area.width, area.height)
-    if area == Crop(0, 0, w, h) and w == h:
-        return Cover(data, w, h)  # square already: keep the original JPEG
+    if area == Crop(0, 0, w, h) and w == h and data.startswith(JPEG_MAGIC):
+        return Cover(data, w, h)  # a square JPEG already: kept as it is
     vf = (
         f"crop={area.width}:{area.height}:{area.x}:{area.y},"
         f"pad={side}:{side}:(ow-iw)/2:(oh-ih)/2:color=black"

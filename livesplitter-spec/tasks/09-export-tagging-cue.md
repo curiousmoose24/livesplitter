@@ -28,7 +28,8 @@ Put this in `concert_splitter/export/`, with one entry point: `export(plan, asse
    - `comment` = source URL or file name
    - MusicBrainz recording ID, when present
    - a `releasetype=live` style tag, so library tools treat the album as live
-4. **Cover art:** embed the YouTube thumbnail when there is one, and also write `cover.jpg` in the album folder.
+4. **Cover art:** embed the plan's chosen cover (`SplitPlan.cover`; default: the YouTube thumbnail when there is one), and also write `cover.jpg` in the album folder.
+   - `"album"` and `"file"` are pictures kept in the job's work folder (`cover-album.*` from the review page's lookup, `cover-file.*` uploaded); missing, they fall back to the thumbnail with a warning. `"none"`: no cover. Whatever the source, the result is a JPEG (a PNG upload is re-encoded). `cs resplit` reuses the album's own `cover.jpg`, and without one exports none.
    - The thumbnail becomes square album art. Black letterbox or pillarbox bars are trimmed, but only when they come in a matching pair, so a dark stage edge is kept. The picture is then padded to a centred square with black bands, never cropped: stage shots have people at the edges.
    - A FLAC or Ogg picture block records the image's width, height and depth.
 5. **Cue sheet:** write a `.cue` file and `plan.json` (the full `SplitPlan`) into the album folder. That lets you re-split later without re-analyzing.
@@ -73,3 +74,5 @@ This output may go into a beets-managed library. beets tends to re-match live tr
 - **Cue sheet:** only the kept tracks are listed. A deleted stretch becomes the next track's `INDEX 00` pregap, which players skip. `cs resplit` reads a pregap back as a deleted banter segment.
   - A deleted last track has no next track to carry its pregap: a `REM DELETED_FROM mm:ss:ff` line after the last track marks it (players ignore `REM`), and `cs resplit` reads it back as a deleted "Outro" segment.
 - A plan with every track deleted is refused.
+
+**Addendum — talk in songs (`SplitPlan.talk == "in_songs"`):** `layout.track_groups` gives the segments each track is made of: in each run of kept segments that follow one another (a deleted one breaks a run, since a track is one stretch of audio), every song takes the talk after it, and the run's first song the talk before it; a run without a song keeps its talk as tracks of its own. `layout.as_exported` merges each group into one segment (the song's title and tags, the group's span) before cutting, tagging and the cue sheet, so the tracks stay gapless. `plan.json` keeps the plan as edited (all segments, `talk` included). `ui/static/plan.js` `trackGroups` mirrors the rule; `tests/talk_cases.json` holds the cases both test.

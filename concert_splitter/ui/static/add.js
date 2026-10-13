@@ -21,7 +21,7 @@ function item(name) {
     progress: (f) => (bar.value = f),
     done: (job) => {
       bar.remove();
-      state.replaceWith(el("a", { href: `/review/${job.id}` }, "added"));
+      state.replaceWith(el("a", { href: `#job=${job.id}` }, "added: open it"));
     },
     fail: (msg) => {
       bar.remove();

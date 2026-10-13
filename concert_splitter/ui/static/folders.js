@@ -83,8 +83,18 @@ function wire() {
   });
 }
 
+// Inside a job's row on the job list this page is as tall as its content, so a modal
+// centred in it can be far off screen: put it where the job list is scrolled to.
+function placeInView(dialog) {
+  const frame = window.frameElement;
+  if (!frame) return;
+  const visibleTop = Math.max(0, -frame.getBoundingClientRect().top);
+  Object.assign(dialog.style, { position: "absolute", top: `${visibleTop + 24}px`, marginTop: "0" });
+}
+
 async function choose(kind, start, use) {
   wire();
+  placeInView($("folder-picker"));
   which = kind;
   onUse = use;
   $("picker-title").textContent = TITLES[kind];

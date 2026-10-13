@@ -63,6 +63,8 @@ def test_pages_and_scripts_are_served(client: TestClient) -> None:
     review = client.get("/review/anything")
     assert review.status_code == 200 and "/static/review.js" in review.text
     assert 'id="choose-output"' in review.text  # next to Export
+    embedded = client.get("/review/anything", params={"embed": ""})  # in a job's row on the list
+    assert embedded.status_code == 200 and 'classList.add("embed")' in embedded.text
     for name in (
         "plan.js",
         "review.js",
@@ -74,6 +76,8 @@ def test_pages_and_scripts_are_served(client: TestClient) -> None:
         "style.css",
         "report.js",
         "sources.js",
+        "apikey.js",
+        "copy.js",
     ):
         r = client.get(f"/static/{name}")
         assert r.status_code == 200, name
@@ -791,3 +795,85 @@ def test_sources_lists_the_sites_yt_dlp_supports(client: TestClient) -> None:
     assert sites == sorted(sites, key=str.casefold) and len(set(sites)) == len(sites)
     assert not [s for s in sites if s.lower().startswith("youtube:")]  # one per site
     assert "sources-summary" in client.get("/").text
+
+
+# --- cover art ------------------------------------------------------------------------
+
+
+def _image(path: Path, color: str = "red", size: str = "40x20") -> bytes:
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"color={color}:s={size}",
+                    "-frames:v", "1", str(path)], check=True)  # fmt: skip
+    return path.read_bytes()
+
+
+@needs_ffmpeg
+def test_cover_choices_upload_and_preview(client: TestClient, store: JobStore,
+                                          settings: Settings, tmp_path: Path) -> None:  # fmt: skip
+    record = _analyzed(store, settings)
+    url = f"/jobs/{record.id}"
+    assert client.get(f"{url}/covers").json() == {"thumbnail": False, "album": None, "file": False}
+    assert client.get(f"{url}/cover/file.jpg").status_code == 404
+
+    png = _image(tmp_path / "mine.png")
+    r = client.put(f"{url}/cover/file", content=png)
+    assert r.status_code == 200 and r.json()["file"] is True
+    assert (settings.work_dir / record.id / "cover-file.png").read_bytes() == png
+    preview = client.get(f"{url}/cover/file.jpg")
+    assert preview.headers["content-type"] == "image/jpeg" and preview.content[:2] == b"\xff\xd8"
+    size = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=width,height",
+                           "-of", "csv=p=0", "-"], input=preview.content, capture_output=True,
+                          check=True).stdout.decode().strip()  # fmt: skip
+    assert size == "40,40"  # squared, as export embeds it
+
+    again = _image(tmp_path / "again.jpg", "blue")
+    client.put(f"{url}/cover/file", content=again)  # replaces it
+    assert [p.name for p in (settings.work_dir / record.id).glob("cover-file.*")] == [
+        "cover-file.jpg"
+    ]
+    for junk in (b"", b"not a picture at all"):
+        r = client.put(f"{url}/cover/file", content=junk)
+        assert r.status_code == 422, junk
+    assert (settings.work_dir / record.id / "cover-file.jpg").read_bytes() == again  # kept
+    assert not list((settings.work_dir / record.id).glob("*.part"))
+
+
+def test_album_cover_lookup_is_kept_with_the_job(
+    client: TestClient, store: JobStore, settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from concert_splitter.priors import coverart
+
+    record = _analyzed(store, settings)
+    url = f"/jobs/{record.id}"
+    seen = {}
+
+    def find(priors, settings_):
+        seen["artist"] = priors.artist
+        if priors.artist == "Nobody":
+            return None
+        info = coverart.AlbumCover(
+            kind="studio", title="First Album", date="2010-03-01", mbid="rg-1",
+            url="https://caa.example/x", songs=2, of=3,
+        )  # fmt: skip
+        return info, b"\x89PNG fake"
+
+    monkeypatch.setattr(coverart, "find_album_cover", find)
+    r = client.post(f"{url}/cover/album")  # the plan's priors
+    assert r.status_code == 200 and r.json()["title"] == "First Album"
+    assert seen["artist"] == "The Band"
+    assert (settings.work_dir / record.id / "cover-album.png").read_bytes() == b"\x89PNG fake"
+    assert client.get(f"{url}/covers").json()["album"]["mbid"] == "rg-1"
+    r = client.post(f"{url}/cover/album", json={"artist": "Nobody"})  # as edited on the page
+    assert r.status_code == 404 and seen["artist"] == "Nobody"
+    assert client.get(f"{url}/covers").json()["album"]["mbid"] == "rg-1"  # the old one stays
+
+
+def test_the_cover_choice_is_saved_with_the_plan(client: TestClient, store: JobStore,
+                                                 settings: Settings) -> None:  # fmt: skip
+    record = _analyzed(store, settings, seconds=100.0)  # as long as the plan
+    plan = client.get(f"/jobs/{record.id}").json()["plan"]
+    assert plan["cover"] is None  # the thumbnail, if any
+    r = client.post(f"/jobs/{record.id}/plan", json={**plan, "cover": "none"})
+    assert r.status_code == 200 and r.json()["plan"]["cover"] == "none"
+    assert (
+        client.post(f"/jobs/{record.id}/plan", json={**plan, "cover": "poster"}).status_code == 422
+    )

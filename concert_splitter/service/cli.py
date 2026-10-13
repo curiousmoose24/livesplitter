@@ -119,11 +119,16 @@ def resplit(
     # The album goes back where it was: <library>/<Artist>/<album>. It replaces this folder
     # (a " (2)" copy too), never another album that has the name the plan now gives.
     target = settings.model_copy(update={"output_dir": album_dir.parent.parent})
+    # The album's own cover.jpg is the art chosen at export, whatever it came from (the
+    # job's work folder may be gone). No cover.jpg: the album had none.
     cover = album_dir / "cover.jpg"
     if cover.is_file():
         assets = assets.model_copy(
             update={"source_meta": {**assets.source_meta, "thumbnail": str(cover)}}
         )
+        plan = plan.model_copy(update={"cover": "thumbnail"})
+    elif plan.cover is not None:
+        plan = plan.model_copy(update={"cover": "none"})
     for track in pipeline.export(plan, assets, target, replace=album_dir):
         typer.echo(str(track))
 

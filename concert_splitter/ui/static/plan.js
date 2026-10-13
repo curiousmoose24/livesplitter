@@ -136,10 +136,89 @@ export function setDeleted(plan, i, deleted) {
   return out;
 }
 
-// The track numbers export gives: deleted tracks have none (null).
+// Banter by where it is: before the first song (intro), after the last one (outro), or
+// between songs. Indexes into plan.segments. Without songs, all of it is "banter".
+export function banterGroups(plan) {
+  const segs = plan.segments;
+  const songs = segs.flatMap((s, i) => (s.kind === "song" ? [i] : []));
+  const groups = { intro: [], outro: [], banter: [] };
+  segs.forEach((s, i) => {
+    if (s.kind !== "banter") return;
+    if (songs.length && i < songs[0]) groups.intro.push(i);
+    else if (songs.length && i > songs[songs.length - 1]) groups.outro.push(i);
+    else groups.banter.push(i);
+  });
+  return groups;
+}
+
+// Delete (or restore) several tracks at once: one edit, one undo step.
+export function setDeletedMany(plan, indexes, deleted) {
+  const out = copy(plan);
+  for (const i of indexes) out.segments[i].skip = Boolean(deleted);
+  return out;
+}
+
+// How talk is exported: "separate" (tracks of its own) or "in_songs" (part of the song
+// before it; an intro, of the song after it). The segments stay; only export groups them.
+export function setTalk(plan, talk) {
+  if (talk !== "separate" && talk !== "in_songs") throw new RangeError(`bad talk mode ${talk}`);
+  if ((plan.talk ?? "separate") === talk) return plan;
+  const out = copy(plan);
+  out.talk = talk;
+  return out;
+}
+
+// The segment indexes each exported track is made of, in order (deleted: in none). As
+// export/layout.py track_groups: in "in_songs", each run of kept segments that follow
+// one another gives every song the talk after it, and its first song the talk before it;
+// a run without a song keeps its talk as tracks of its own.
+export function trackGroups(plan) {
+  const segs = plan.segments;
+  const runs = [];
+  segs.forEach((s, i) => {
+    if (s.skip) return;
+    const last = runs[runs.length - 1];
+    if (last && last[last.length - 1] === i - 1) last.push(i);
+    else runs.push([i]);
+  });
+  const groups = [];
+  for (const run of runs) {
+    const songs = run.filter((i) => segs[i].kind === "song");
+    if (plan.talk !== "in_songs" || !songs.length) {
+      for (const i of run) groups.push([i]);
+      continue;
+    }
+    const starts = [run[0], ...songs.slice(1)];
+    starts.forEach((a, k) => {
+      const b = k + 1 < starts.length ? starts[k + 1] : run[run.length - 1] + 1;
+      groups.push(Array.from({ length: b - a }, (_, j) => a + j));
+    });
+  }
+  return groups;
+}
+
+// The track number export gives each segment (deleted: null). Talk in a song shares the
+// song's number.
 export function trackNumbers(plan) {
-  let n = 0;
-  return plan.segments.map((s) => (s.skip ? null : ++n));
+  const out = plan.segments.map(() => null);
+  trackGroups(plan).forEach((group, k) => group.forEach((i) => (out[i] = k + 1)));
+  return out;
+}
+
+// Whether segment ``i`` is talk that export puts inside a song's track.
+export function inSong(plan, i) {
+  const s = plan.segments[i];
+  return plan.talk === "in_songs" && s.kind === "banter" && !s.skip &&
+    trackGroups(plan).some((g) => g.length > 1 && g.includes(i)); // prettier-ignore
+}
+
+// The cover art: "thumbnail", "album", "file" or "none" (models.CoverChoice).
+export function setCover(plan, cover) {
+  if (!["thumbnail", "album", "file", "none"].includes(cover)) throw new RangeError(`bad cover ${cover}`);
+  if (plan.cover === cover) return plan; // nothing to undo
+  const out = copy(plan);
+  out.cover = cover;
+  return out;
 }
 
 export function setAlbum(plan, fields) {

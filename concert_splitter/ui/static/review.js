@@ -10,6 +10,10 @@ import { setupFolder } from "./folders.js";
 import { progressView } from "./progress.js";
 import {
   MIN_SEGMENT_S,
+  banterGroups,
+  inSong,
+  setDeletedMany,
+  setTalk,
   clock,
   confidenceLevel,
   cutTimes,
@@ -19,6 +23,7 @@ import {
   moveCut,
   segmentAt,
   setAlbum,
+  setCover,
   setDeleted,
   setKind,
   setTitle,
@@ -62,6 +67,7 @@ function say(text, error = false) {
 }
 
 const isDirty = () => plan !== null && JSON.stringify(plan) !== savedJson;
+window.reviewIsDirty = isDirty; // the job list asks before closing this page's row
 
 function updateDirty() {
   $("dirty").textContent = isDirty() ? "unsaved changes" : "";
@@ -121,7 +127,105 @@ function render() {
 
 function fillAlbum() {
   for (const k of ALBUM_FIELDS) $(k).value = plan.priors[k] || "";
+  showCover();
 }
+
+// --- cover art ----------------------------------------------------------------------
+
+let covers = null; // GET /jobs/{id}/covers: what this job can have
+let coverVersion = 0; // a new upload or lookup: the preview must not come from cache
+
+const coverChoice = () => plan.cover ?? (covers?.thumbnail ? "thumbnail" : "none");
+
+function coverNote(choice) {
+  if (choice === "none") return "No cover art: the tracks get none.";
+  if (choice === "thumbnail") return "The video's thumbnail, squared.";
+  if (choice === "file") return "Your picture, squared.";
+  const a = covers?.album;
+  if (!a) return "";
+  const year = a.date ? ` (${a.date.slice(0, 4)})` : "";
+  const what = a.kind === "live" ? "Live release of this show" : "Studio album";
+  const songs = a.kind === "studio" ? ` · ${a.songs} of ${a.of} songs are on it` : "";
+  return `${what}: ${a.title}${year}${songs}. From the Cover Art Archive.`;
+}
+
+function showCover() {
+  if (!plan) return;
+  const choice = coverChoice();
+  const thumb = $("cover").querySelector('option[value="thumbnail"]');
+  thumb.disabled = covers !== null && !covers.thumbnail && choice !== "thumbnail";
+  thumb.textContent = thumb.disabled ? "YouTube thumbnail (none for this source)" : "YouTube thumbnail";
+  $("cover").value = choice;
+  const img = $("cover-img");
+  img.hidden = choice === "none";
+  if (!img.hidden) img.src = `/jobs/${jobId}/cover/${choice}.jpg?v=${coverVersion}`;
+  $("cover-note").textContent = coverNote(choice);
+  tellBackdrop(img.hidden ? null : img.src);
+}
+
+// Inside a job's row on the job list: that row shows this cover, blurred, behind the page.
+function tellBackdrop(src) {
+  window.frameElement?.dispatchEvent(new CustomEvent("cover", { detail: src }));
+}
+
+async function loadCovers() {
+  try {
+    covers = await get(`/jobs/${jobId}/covers`);
+  } catch {
+    covers = null; // not analyzed yet
+  }
+  showCover();
+}
+
+$("cover-img").addEventListener("error", () => {
+  $("cover-img").hidden = true; // e.g. a choice from the API whose file is gone
+  tellBackdrop(null);
+});
+
+$("cover").addEventListener("change", async () => {
+  const want = $("cover").value;
+  if (want === "file") {
+    $("cover").value = coverChoice(); // until a picture is actually chosen
+    $("cover-file").click();
+    return;
+  }
+  // the one found before, unless the artist has been edited since
+  if (want === "album" && covers?.album?.artist !== plan.priors.artist) {
+    $("cover-note").textContent = "Looking for the album on MusicBrainz…";
+    try {
+      covers = { ...covers, album: await post(`/jobs/${jobId}/cover/album`, plan.priors) };
+      coverVersion += 1;
+    } catch (e) {
+      say(e.status === 404 ? "No album cover found on MusicBrainz for this artist and setlist."
+                           : `Album cover lookup failed: ${e.message}`, true); // prettier-ignore
+      showCover(); // back to the current choice
+      return;
+    }
+  }
+  commit(setCover(plan, want), { list: false });
+  showCover();
+});
+
+$("cover-file").addEventListener("change", async () => {
+  const file = $("cover-file").files[0];
+  $("cover-file").value = "";
+  if (!file) return;
+  $("cover-note").textContent = `Uploading ${file.name}…`;
+  try {
+    const res = await fetch(`/jobs/${jobId}/cover/file`, {
+      method: "PUT", body: file, headers: { "Content-Type": "application/octet-stream" },
+    }); // prettier-ignore
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || res.statusText);
+    covers = await res.json();
+    coverVersion += 1;
+  } catch (e) {
+    say(`Picture not used: ${e.message}`, true);
+    showCover();
+    return;
+  }
+  commit(setCover(plan, "file"), { list: false }); // no-op if "file" already: a new picture
+  showCover();
+});
 
 for (const k of ALBUM_FIELDS) {
   $(k).addEventListener("change", () => commit(setAlbum(plan, { [k]: $(k).value }), { list: false }));
@@ -276,6 +380,22 @@ function split() {
 }
 
 $("play").addEventListener("click", () => ws?.playPause());
+
+// −30 −5 −1 +1 +5 +30: move the playhead (playing or not), within the recording.
+const SEEK_S = [1, 5, 30];
+
+function seekBy(seconds) {
+  if (!ws) return;
+  ws.setTime(Math.min(Math.max(now() + seconds, 0), duration));
+}
+
+$("seek").replaceChildren(
+  ...[...SEEK_S.map((s) => -s).reverse(), ...SEEK_S].map((d) =>
+    el("button", { type: "button", title: `${d < 0 ? "Back" : "Forward"} ${Math.abs(d)} s`,
+                   onclick: () => seekBy(d) },
+       `${d < 0 ? "−" : "+"}${Math.abs(d)}`), // prettier-ignore
+  ),
+);
 $("prev").addEventListener("click", () => jump(-1));
 $("next").addEventListener("click", () => jump(1));
 $("check").addEventListener("click", () => checkCut());
@@ -350,6 +470,7 @@ function cutRow(i) {
 
 function segmentRow(s, i, n, number) {
   const level = confidenceLevel(s.confidence);
+  const joined = inSong(plan, i); // talk exported inside a song's track
   const title = el("input", { value: s.title, "aria-label": `title of track ${i + 1}` });
   title.addEventListener("change", () => {
     if (commit(setTitle(plan, i, title.value), { list: false })) updateRow(i);
@@ -371,8 +492,9 @@ function segmentRow(s, i, n, number) {
     "li",
     { class: s.skip ? "segment deleted" : "segment", "data-i": i },
     el("span", { class: `bar ${level}`, title: `confidence ${s.confidence.toFixed(2)}` }),
-    el("span", { class: "no", title: s.skip ? "deleted: not exported" : `track ${number}` },
-       s.skip ? "—" : String(number)), // prettier-ignore
+    el("span", { class: "no", title: s.skip ? "deleted: not exported"
+                                 : joined ? `part of track ${number}` : `track ${number}` },
+       s.skip ? "—" : joined ? "↳" : String(number)), // prettier-ignore
     el(
       "div",
       { class: "title-cell" },
@@ -386,6 +508,7 @@ function segmentRow(s, i, n, number) {
           el("span", { class: "chip unlabeled", title: "the band announced it: check it" },
              "From banter"), // prettier-ignore
         s.skip && el("span", { class: "chip deleted" }, "Deleted: not exported"),
+        joined && el("span", { class: "chip joined" }, `Part of track ${number}`),
       ),
     ),
     kind,
@@ -410,7 +533,46 @@ function updateRow(i) {
   row.querySelector(".bar").className = `bar ${confidenceLevel(s.confidence)}`;
 }
 
+// "Delete intro" / "Delete banter" / "Delete outro": every track of the group at once.
+// Restore when all of it is deleted already; disabled when the plan has none.
+const BULK = {
+  intro: { id: "delete-intro", name: "intro", what: "the talk before the first song" },
+  banter: { id: "delete-banter", name: "banter", what: "every banter track between songs" },
+  outro: { id: "delete-outro", name: "outro", what: "the talk after the last song" },
+};
+
+function renderBulk() {
+  const groups = banterGroups(plan);
+  for (const [group, b] of Object.entries(BULK)) {
+    const idx = groups[group];
+    const restore = idx.length > 0 && idx.every((i) => plan.segments[i].skip);
+    const button = $(b.id);
+    button.textContent = `${restore ? "Restore" : "Delete"} ${b.name}`;
+    button.className = restore ? "" : "danger";
+    button.disabled = idx.length === 0;
+    const n = idx.length > 1 ? ` (${idx.length} tracks)` : "";
+    button.title = idx.length
+      ? `${restore ? "Export" : "Leave out of the export"} ${b.what}${n}`
+      : `No ${b.name} in this plan`;
+    button.onclick = () => commit(setDeletedMany(plan, idx, !restore));
+  }
+}
+
+// "Talk in songs" / "Talk as own tracks": one of the two is pressed.
+function renderTalk() {
+  const mode = plan.talk ?? "separate";
+  const talk = plan.segments.some((s) => s.kind === "banter");
+  for (const [id, value] of [["talk-in-songs", "in_songs"], ["talk-separate", "separate"]]) {
+    const button = $(id);
+    button.setAttribute("aria-pressed", String(mode === value));
+    button.disabled = !talk;
+    button.onclick = () => commit(setTalk(plan, value));
+  }
+}
+
 function renderList() {
+  renderBulk();
+  renderTalk();
   const n = plan.segments.length;
   const numbers = trackNumbers(plan);
   const items = [];
@@ -510,6 +672,7 @@ async function refresh() {
   if (plan && !ws && !busy(job)) {
     initWave().catch((e) => say(`Waveform unavailable: ${e.message}`, true));
   }
+  if (plan && (covers === null || finished) && !busy(job)) loadCovers();
 }
 
 async function poll() {

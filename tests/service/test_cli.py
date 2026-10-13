@@ -232,3 +232,15 @@ def test_resplit_exports_in_the_format_chosen_in_the_ui(env: Settings, tmp_path:
     r = runner.invoke(app, ["resplit", str(album), "--source", str(src)])
     assert r.exit_code == 0, r.output
     assert [p.suffix for p in sorted(album.glob("0*"))] == [".mp3"] * 3
+
+
+def test_resplit_keeps_the_albums_own_cover_choice(env: Settings, tmp_path: Path) -> None:
+    """The album's cover.jpg is the chosen art; without one, it had none (the job's
+    thumbnail must not appear on a re-split)."""
+    album, src = _exported_album(env, tmp_path)
+    plan = json.loads((album / "plan.json").read_text())
+    (album / "plan.json").write_text(json.dumps({**plan, "cover": "album"}))
+    r = runner.invoke(app, ["resplit", str(album), "--source", str(src)])
+    assert r.exit_code == 0, r.output
+    assert json.loads((album / "plan.json").read_text())["cover"] == "none"
+    assert not (album / "cover.jpg").exists()

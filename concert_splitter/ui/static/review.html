@@ -5,6 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Review – Concert Splitter</title>
   <link rel="stylesheet" href="/static/style.css">
+  <!-- ?embed: shown inside a job's row on the job list (no header of its own) -->
+  <script>if (new URLSearchParams(location.search).has("embed")) document.documentElement.classList.add("embed");</script>
   <script src="/static/report.js"></script>
   <script type="module" src="/static/review.js"></script>
 </head>
@@ -35,12 +37,28 @@
         <label>Venue <input id="venue" autocomplete="off"></label>
         <label>City <input id="city" autocomplete="off"></label>
       </div>
+      <div class="cover-row">
+        <img id="cover-img" class="cover-img" alt="Cover art as exported" hidden>
+        <div class="cover-pick">
+          <label title="Embedded in every track, and saved as cover.jpg">Cover art
+            <select id="cover">
+              <option value="thumbnail">YouTube thumbnail</option>
+              <option value="album">Album cover art (MusicBrainz)</option>
+              <option value="file">Choose a file…</option>
+              <option value="none">No cover art</option>
+            </select>
+          </label>
+          <span id="cover-note" class="small muted"></span>
+          <input id="cover-file" type="file" accept="image/*" hidden>
+        </div>
+      </div>
     </section>
 
     <section class="panel">
       <div id="wave"></div>
       <div class="transport">
         <button id="play" type="button" title="Play / pause (space)">▶ Play</button>
+        <span id="seek" class="seek" role="group" aria-label="Move the playhead"></span>
         <button id="prev" type="button" title="Previous cut ([)">⏮ Cut</button>
         <button id="next" type="button" title="Next cut (])">Cut ⏭</button>
         <button id="check" type="button" title="Play 5 s either side of the nearest cut (c)">◀▶ Check cut</button>
@@ -92,6 +110,17 @@
     </section>
 
     <section class="panel">
+      <div class="actions bulk" role="group" aria-label="Delete talk">
+        <button id="delete-intro" type="button" class="danger"></button>
+        <button id="delete-banter" type="button" class="danger"></button>
+        <button id="delete-outro" type="button" class="danger"></button>
+        <span class="talk-mode" role="group" aria-label="How talk is exported">
+          <button id="talk-in-songs" type="button" aria-pressed="false"
+                  title="Export each intro, banter and outro as part of a song: the talk after a song at its end, an intro at the start of the first song">Talk in songs</button>
+          <button id="talk-separate" type="button" aria-pressed="true"
+                  title="Export each intro, banter and outro as a track of its own">Talk as own tracks</button>
+        </span>
+      </div>
       <ol id="segments" class="segments"></ol>
     </section>
   </fieldset>

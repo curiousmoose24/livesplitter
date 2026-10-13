@@ -1,9 +1,16 @@
 // Task 11: plan edits in the review page (run by tests/ui/test_ui.py, or `node --test`).
 
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import {
+  inSong,
+  setTalk,
+  trackGroups,
+  setCover,
+  banterGroups,
+  setDeletedMany,
   setDeleted,
   trackNumbers,
   BY_HAND,
@@ -222,4 +229,69 @@ test("a deleted track keeps its cuts and loses its number", () => {
   // merging with a kept neighbour keeps the whole
   assert.equal(mergeWithNext(p, 0).segments[0].skip, false);
   assert.equal(mergeWithNext(setDeleted(p, 2, true), 1).segments[1].skip, true);
+});
+
+test("banter groups: intro, between the songs, outro", () => {
+  // Intro, Opener, Banter, Middle, Track 03, Outro
+  const p = setKind(setKind(splitAt(splitAt(plan(), 10), 590), 0, "banter"), 5, "banter");
+  assert.deepEqual(banterGroups(p), { intro: [0], banter: [2], outro: [5] });
+  assert.deepEqual(banterGroups(plan()), { intro: [], banter: [1], outro: [] });
+  const talk = setKind(setKind(setKind(plan(), 0, "banter"), 2, "banter"), 3, "banter");
+  assert.deepEqual(banterGroups(talk), { intro: [], banter: [0, 1, 2, 3], outro: [] }); // no songs
+});
+
+test("deleting a group is one edit that keeps the cuts", () => {
+  const p = setKind(splitAt(plan(), 590), 4, "banter"); // ..., Track 03, Outro
+  const { banter, outro } = banterGroups(p);
+  const q = setDeletedMany(p, [...banter, ...outro], true);
+  assert.deepEqual(q.segments.map((s) => Boolean(s.skip)), [false, true, false, false, true]);
+  assert.deepEqual(trackNumbers(q), [1, null, 2, 3, null]);
+  assert.deepEqual(cutTimes(q), cutTimes(p));
+  assert.deepEqual(validate(q, DURATION), []);
+  assert.equal(p.segments[1].skip, undefined); // the original is untouched
+  const back = setDeletedMany(q, outro, false);
+  assert.deepEqual(back.segments.map((s) => Boolean(s.skip)), [false, true, false, false, false]);
+});
+
+test("the cover choice is an edit of its own", () => {
+  const p = plan();
+  const q = setCover(p, "album");
+  assert.equal(q.cover, "album");
+  assert.equal(p.cover, undefined); // not mutated
+  assert.equal(setCover(q, "album"), q); // the same choice: no new plan, no undo step
+  assert.throws(() => setCover(p, "poster"), RangeError);
+  assert.deepEqual(validate(q, DURATION), []);
+});
+
+// The same cases as export/layout.py's track_groups (tests/export/test_export.py).
+const TALK_CASES = JSON.parse(readFileSync(new URL("../talk_cases.json", import.meta.url)));
+
+function talkPlan(codes, talk) {
+  return {
+    job_id: "j", talk, boundaries: [], priors: {},
+    segments: codes.map((c, i) => ({
+      index: i, start_s: 10 * i, end_s: 10 * (i + 1), title: `T${i}`, confidence: 1, reasons: [],
+      kind: c[0] === "s" ? "song" : "banter", skip: c.endsWith("-"),
+    })),
+  }; // prettier-ignore
+}
+
+for (const c of TALK_CASES) {
+  test(`track groups: ${c.name}`, () => {
+    assert.deepEqual(trackGroups(talkPlan(c.segs, "in_songs")), c.in_songs);
+    const separate = c.segs.flatMap((code, i) => (code.endsWith("-") ? [] : [[i]]));
+    assert.deepEqual(trackGroups(talkPlan(c.segs, "separate")), separate);
+  });
+}
+
+test("talk in songs: shared numbers, and the switch is an edit of its own", () => {
+  const p = talkPlan(["b", "s", "b", "s", "b"], "separate");
+  assert.deepEqual(trackNumbers(p), [1, 2, 3, 4, 5]);
+  const q = setTalk(p, "in_songs");
+  assert.deepEqual(trackNumbers(q), [1, 1, 1, 2, 2]);
+  assert.deepEqual([0, 1, 2, 3, 4].map((i) => inSong(q, i)), [true, false, true, false, true]);
+  assert.equal(setTalk(q, "in_songs"), q); // no change, no undo step
+  assert.equal(p.talk, "separate"); // not mutated
+  assert.deepEqual(trackNumbers(setDeleted(q, 2, true)), [1, 1, null, 2, 2]);
+  assert.throws(() => setTalk(p, "sometimes"), RangeError);
 });
