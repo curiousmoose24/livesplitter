@@ -9,19 +9,27 @@ cover art" choice).
    soundtrack) its recordings by this artist are on. The album with the most songs wins;
    ties go to the earlier one.
 
-The picture is the release (group)'s front cover, 500 px, from coverartarchive.org.
-Nothing found, or no front cover: None.
+The picture is the album as the streaming services show it, not a scan of a CD or LP:
+1. Apple Music's artwork for the album (the iTunes Search API, no key; 1200 px), matched by
+   artist and title;
+2. else the front cover of the album's digital release on MusicBrainz (format "Digital
+   Media"; coverartarchive.org, 1200 px);
+3. else the release (group)'s front cover on coverartarchive.org, whatever it is (often a
+   scan of a physical copy).
+Nothing found, or no picture anywhere: None.
 """
 
 from __future__ import annotations
 
 import logging
+import re
 from collections import defaultdict
 from pathlib import Path
 from typing import Any, Literal
 
 import requests
 from pydantic import BaseModel
+from rapidfuzz import fuzz
 
 from concert_splitter.config import Settings
 from concert_splitter.models import Priors
@@ -40,6 +48,14 @@ log = logging.getLogger(__name__)
 
 MUSICBRAINZ_RELEASE = "https://musicbrainz.org/ws/2/release"
 COVER_ART = "https://coverartarchive.org/{kind}/{mbid}/front-500"
+DIGITAL_COVER = "https://coverartarchive.org/release/{mbid}/front-1200"
+ITUNES_SEARCH = "https://itunes.apple.com/search"
+STREAMING_PX = 1200  # Apple's artwork, asked for at this size (it scales it on its side)
+# "Album - EP", "Album - Single", "Album (Deluxe Edition)": the same album for the cover
+_STORE_SUFFIX = re.compile(
+    r"\s+-\s+(?:EP|Single)$|\s*[(\[][^)\]]*\b(?:edition|version|remaster(?:ed)?)\b[^)\]]*[)\]]$",
+    re.I,
+)
 MAX_IMAGE_BYTES = 10 << 20
 MAX_ALBUMS_TRIED = 3  # the best-matching albums tried for a front cover, in order
 TIMEOUT_S = 20.0
@@ -52,7 +68,11 @@ class AlbumCover(BaseModel):
     title: str
     date: str | None = None
     mbid: str  # release (live) or release group (studio)
-    url: str  # the image on coverartarchive.org
+    url: str  # the image (Apple Music's, or coverartarchive.org's)
+    # where the picture came from: "apple" (Apple Music), "digital" (the album's digital
+    # release on MusicBrainz), "caa" (whatever the Cover Art Archive has); None: an older
+    # lookup, from before streaming covers (the page looks again)
+    source: Literal["apple", "digital", "caa"] | None = None
     songs: int = 0  # studio: how many of the setlist's songs are on it
     of: int = 0  # ... of how many songs looked up
     artist: str | None = None  # the artist it was looked up for (the page looks again if edited)
@@ -74,14 +94,60 @@ def find_album_cover(
         yield from _studio_albums(priors, settings, http)[:MAX_ALBUMS_TRIED]
 
     for found in candidates():
-        image = fetch(found.url, settings)
-        if image is not None:
-            found = found.model_copy(update={"artist": priors.artist})
-            log.info("album cover found", extra=found.model_dump())
-            return found, image
-        log.info("album cover: none on the Cover Art Archive", extra={"mbid": found.mbid})
+        for url, source in _pictures(found, priors.artist, settings, http):
+            image = fetch(url, settings)
+            if image is not None:
+                found = found.model_copy(
+                    update={"artist": priors.artist, "url": url, "source": source}
+                )
+                log.info("album cover found", extra=found.model_dump())
+                return found, image
+        log.info("album cover: no picture anywhere", extra={"mbid": found.mbid})
     log.info("album cover: nothing found", extra={"artist": priors.artist})
     return None
+
+
+def _pictures(found: AlbumCover, artist: str, settings: Settings, http: HttpClient) -> Any:
+    """Where the album's picture may be, best first: (url, source). Lazily: each is asked
+    only when the one before it has nothing."""
+    if (apple := _apple_artwork(artist, found.title, http)) is not None:
+        yield apple, "apple"
+    if found.kind == "studio" and (rel := _digital_release(found.mbid, settings, http)):
+        yield DIGITAL_COVER.format(mbid=rel), "digital"
+    yield found.url, "caa"
+
+
+def _apple_artwork(artist: str, title: str, http: HttpClient) -> str | None:
+    """Apple Music's artwork for ``artist``'s album ``title`` (an EP's, a single's, a
+    deluxe edition's counts), at STREAMING_PX; None: no such album there."""
+    params = {"term": f"{artist} {title}", "entity": "album", "limit": 25}
+    resp = http.get_json(ITUNES_SEARCH, params=params, headers={"Accept": "application/json"})
+    if resp is None or resp.status != 200 or not isinstance(resp.body, dict):
+        return None
+    want = _norm(title)
+    for album in resp.body.get("results") or []:
+        name = _STORE_SUFFIX.sub("", album.get("collectionName") or "")
+        art = album.get("artworkUrl100") or ""
+        if (art and _same_artist(album.get("artistName") or "", artist)
+                and fuzz.ratio(_norm(name), want) >= MATCH_MIN_RATIO):  # fmt: skip
+            return re.sub(r"/\d+x\d+bb\.", f"/{STREAMING_PX}x{STREAMING_PX}bb.", art)
+    return None
+
+
+def _digital_release(group: str, settings: Settings, http: HttpClient) -> str | None:
+    """The release group's earliest release on "Digital Media" with a front cover."""
+    resp = http.get_json(MUSICBRAINZ_RELEASE, params={"release-group": group, "inc": "media",
+                                                      "fmt": "json", "limit": 100},
+                         headers=_headers(settings))  # fmt: skip
+    if resp is None or resp.status != 200 or not isinstance(resp.body, dict):
+        return None
+    digital = [
+        r for r in resp.body.get("releases") or []
+        if r.get("media") and all(m.get("format") == "Digital Media" for m in r["media"])
+        and (r.get("cover-art-archive") or {}).get("front")
+    ]  # fmt: skip
+    digital.sort(key=lambda r: r.get("date") or "9999")
+    return digital[0]["id"] if digital else None
 
 
 def _headers(settings: Settings) -> dict[str, str]:

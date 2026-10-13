@@ -1,7 +1,10 @@
-// Review page: waveform with one region per segment, edits, save / export / re-run.
+// Review page: the plan's edits, save / export / re-run, and the waveform (wave.js).
+//
+// On its own page the waveform is in the page. Inside a job's row on the job list
+// (?embed) it is in the list's dock instead: this page asks for it ("wave-wanted" on its
+// iframe) and the list hands it over (reviewEditor.attachWave), driving it from here.
 
-import WaveSurfer from "./vendor/wavesurfer-7.12.12/wavesurfer.esm.js";
-import RegionsPlugin from "./vendor/wavesurfer-7.12.12/regions.esm.js";
+import { createWave, handleKey } from "./wave.js";
 
 import { busy, el, get, post, statusText } from "./api.js";
 import { showFiles } from "./files.js";
@@ -42,7 +45,8 @@ const COLORS = {
 };
 const DELETED_COLOR = "rgba(128, 128, 128, 0.18)"; // a deleted track: not exported
 const ALBUM_FIELDS = ["artist", "date", "venue_intro", "venue", "city"];
-const FOLLOW_KEY = "review.follow"; // this browser's choice, kept across pages and reloads
+const EMBED = document.documentElement.classList.contains("embed");
+const START_COVER = new URLSearchParams(location.search).get("cover"); // the list preloaded it
 
 const jobId = decodeURIComponent(location.pathname.split("/").filter(Boolean).pop());
 const $ = (id) => document.getElementById(id);
@@ -53,8 +57,8 @@ let savedJson = null; // the plan as last saved / loaded, to know if there are e
 let loadedTitles = null; // song titles as loaded: a re-run sends titles only if edited
 let history = []; // undo stack of earlier plans
 let dragBase = null; // the plan when the current drag started (one undo step per drag)
-let ws = null;
-let regions = null;
+let wave = null; // wave.js's waveform: in this page, or the job list's dock
+let waveAsked = false;
 let duration = 0;
 let polling = false;
 let currentRow = -1; // the highlighted segment (timeupdate fires every frame)
@@ -71,7 +75,9 @@ window.reviewIsDirty = isDirty; // the job list asks before closing this page's 
 
 function updateDirty() {
   $("dirty").textContent = isDirty() ? "unsaved changes" : "";
-  $("undo").disabled = history.length === 0;
+  wave?.setUndo(history.length > 0);
+  // in a job's row: the list shows what export would write for this plan (every edit)
+  if (plan) window.frameElement?.dispatchEvent(new CustomEvent("plan", { detail: JSON.stringify(plan) }));
 }
 
 function showJob() {
@@ -135,7 +141,9 @@ function fillAlbum() {
 let covers = null; // GET /jobs/{id}/covers: what this job can have
 let coverVersion = 0; // a new upload or lookup: the preview must not come from cache
 
-const coverChoice = () => plan.cover ?? (covers?.thumbnail ? "thumbnail" : "none");
+// (before /covers answers, the cover the job list passed: no flash of "none")
+const coverChoice = () =>
+  plan.cover ?? (covers ? (covers.thumbnail ? "thumbnail" : "none") : (START_COVER ?? "none"));
 
 function coverNote(choice) {
   if (choice === "none") return "No cover art: the tracks get none.";
@@ -146,7 +154,9 @@ function coverNote(choice) {
   const year = a.date ? ` (${a.date.slice(0, 4)})` : "";
   const what = a.kind === "live" ? "Live release of this show" : "Studio album";
   const songs = a.kind === "studio" ? ` · ${a.songs} of ${a.of} songs are on it` : "";
-  return `${what}: ${a.title}${year}${songs}. From the Cover Art Archive.`;
+  const from = { apple: "Apple Music", digital: "its digital release on MusicBrainz" }[a.source]
+    ?? "the Cover Art Archive";
+  return `${what}: ${a.title}${year}${songs}. Cover from ${from}.`;
 }
 
 function showCover() {
@@ -163,9 +173,33 @@ function showCover() {
   tellBackdrop(img.hidden ? null : img.src);
 }
 
-// Inside a job's row on the job list: that row shows this cover, blurred, behind the page.
+// Inside a job's row on the job list: that row shows this cover, blurred, behind the page,
+// and this page draws it too, under its glass panels (which can only frost what is in
+// their own page). Crossfaded once the picture has loaded; none: the plain wash.
 function tellBackdrop(src) {
+  src = src ? new URL(src, location.href).href : null; // one spelling: no needless re-fade
   window.frameElement?.dispatchEvent(new CustomEvent("cover", { detail: src }));
+  if (!EMBED) return;
+  const bg = $("glass-bg");
+  if (bg.dataset.src === (src ?? "")) return;
+  bg.dataset.src = src ?? "";
+  bg.classList.remove("shown");
+  if (!src) return;
+  const img = new Image();
+  img.onload = () => {
+    if (bg.dataset.src !== src) return; // changed meanwhile
+    bg.style.setProperty("--glass-cover", `url("${src}")`);
+    bg.classList.add("shown");
+  };
+  img.src = src;
+}
+
+// An album cover looked up before streaming covers (no ``source``): a scan, maybe.
+const staleAlbum = () => covers?.album && !covers.album.source;
+
+async function findAlbum() {
+  covers = { ...covers, album: await post(`/jobs/${jobId}/cover/album`, plan.priors) };
+  coverVersion += 1;
 }
 
 async function loadCovers() {
@@ -175,6 +209,14 @@ async function loadCovers() {
     covers = null; // not analyzed yet
   }
   showCover();
+  if (plan?.cover === "album" && staleAlbum()) {
+    try {
+      await findAlbum(); // the streaming service's cover instead (the choice stays "album")
+      showCover();
+    } catch {
+      /* keep the one there is */
+    }
+  }
 }
 
 $("cover-img").addEventListener("error", () => {
@@ -189,12 +231,11 @@ $("cover").addEventListener("change", async () => {
     $("cover-file").click();
     return;
   }
-  // the one found before, unless the artist has been edited since
-  if (want === "album" && covers?.album?.artist !== plan.priors.artist) {
-    $("cover-note").textContent = "Looking for the album on MusicBrainz…";
+  // the one found before, unless the artist has been edited since (or it's an old lookup)
+  if (want === "album" && (covers?.album?.artist !== plan.priors.artist || staleAlbum())) {
+    $("cover-note").textContent = "Looking for the album on MusicBrainz and Apple Music…";
     try {
-      covers = { ...covers, album: await post(`/jobs/${jobId}/cover/album`, plan.priors) };
-      coverVersion += 1;
+      await findAlbum();
     } catch (e) {
       say(e.status === 404 ? "No album cover found on MusicBrainz for this artist and setlist."
                            : `Album cover lookup failed: ${e.message}`, true); // prettier-ignore
@@ -233,42 +274,34 @@ for (const k of ALBUM_FIELDS) {
 
 // --- waveform -----------------------------------------------------------------------
 
-async function initWave() {
-  if (ws) return;
-  const res = await fetch(`/jobs/${jobId}/peaks`);
-  if (!res.ok) throw new Error(`waveform: ${res.status}`);
-  const data = await res.json();
-  duration = job.duration_s || data.duration;
-  const peaks = Float32Array.from(data.peaks, (v) => v / data.scale);
-  const style = getComputedStyle(document.documentElement);
-  regions = RegionsPlugin.create();
-  ws = WaveSurfer.create({
-    container: $("wave"),
-    url: `/jobs/${jobId}/preview.mp3`,
-    peaks: [peaks],
-    duration,
-    height: 110,
-    waveColor: style.getPropertyValue("--wave").trim(),
-    progressColor: style.getPropertyValue("--progress").trim(),
-    cursorColor: style.getPropertyValue("--accent").trim(),
-    cursorWidth: 2,
-    barWidth: 2,
-    barGap: 1,
-    normalize: true,
-    ...scrollOptions($("follow").checked),
-    plugins: [regions],
-  });
-  await new Promise((resolve, reject) => {
-    ws.once("ready", resolve);
-    ws.once("error", (e) => reject(e instanceof Error ? e : new Error(String(e))));
-  });
-  regions.on("region-update", (r, side) => onDrag(r, side, false));
-  regions.on("region-updated", (r, side) => onDrag(r, side, true));
-  ws.on("timeupdate", onTime);
-  ws.on("play", () => ($("play").textContent = "⏸ Pause"));
-  ws.on("pause", () => ($("play").textContent = "▶ Play"));
+async function ensureWave() {
+  if (wave || waveAsked) return;
+  waveAsked = true;
+  if (EMBED) {
+    // the job list docks it at the bottom of its page and calls reviewEditor.attachWave
+    window.frameElement?.dispatchEvent(new CustomEvent("wave-wanted",
+      { detail: { jobId, duration: job.duration_s } })); // prettier-ignore
+    return;
+  }
+  try {
+    attachWave(await createWave($("wave-home"), { jobId, duration: job.duration_s, editor }));
+  } catch (e) {
+    waveAsked = false;
+    say(`Waveform unavailable: ${e.message}`, true);
+  }
+}
+
+function attachWave(w) {
+  wave = w;
+  duration = w.duration;
   syncRegions();
-  onTime(0);
+  updateDirty();
+  onTime(w.now());
+}
+
+function detachWave() {
+  wave = null; // the job list closed its dock
+  waveAsked = false;
 }
 
 function cutTooltip(i) {
@@ -279,49 +312,20 @@ function cutTooltip(i) {
 
 const regionColor = (s) => (s.skip ? DELETED_COLOR : COLORS[confidenceLevel(s.confidence)]);
 
-// Regions mirror the plan: rebuilt when the count changes, otherwise moved in place.
+// Regions mirror the plan.
 function syncRegions() {
-  if (!regions || !plan) return;
-  const segs = plan.segments;
-  let all = regions.getRegions();
-  if (all.length !== segs.length) {
-    regions.clearRegions();
-    segs.forEach((s, i) =>
-      regions.addRegion({
-        id: String(i),
-        start: s.start_s,
-        end: s.end_s,
-        drag: false,
-        resizeStart: i > 0,
-        resizeEnd: i < segs.length - 1,
-        minLength: MIN_SEGMENT_S,
-        color: regionColor(s),
-        content: String(i + 1),
-      }),
-    );
-    all = regions.getRegions();
-  }
-  all.forEach((r, i) => {
-    const s = segs[i];
-    const color = regionColor(s);
-    if (r.start !== s.start_s || r.end !== s.end_s || r.color !== color) {
-      r.setOptions({ start: s.start_s, end: s.end_s, color });
-    }
-    const handle = r.element?.querySelector('[part~="region-handle-left"]');
-    if (handle && i > 0) handle.title = cutTooltip(i); // hover a cut: why it is there
-    // the recording's start and end can't move: no handle (and no resize cursor) there
-    if (handle) handle.style.display = i === 0 ? "none" : "";
-    const right = r.element?.querySelector('[part~="region-handle-right"]');
-    if (right) right.style.display = i === segs.length - 1 ? "none" : "";
-  });
+  if (!wave || !plan) return;
+  wave.setRegions(plan.segments.map((s, i) => ({
+    start: s.start_s, end: s.end_s, color: regionColor(s), label: String(i + 1),
+    tooltip: i > 0 ? cutTooltip(i) : "", minLength: MIN_SEGMENT_S,
+  }))); // prettier-ignore
 }
 
 // A dragged edge is a cut: move it in the plan (which moves the neighbour too).
 // The recording's own start and end are no cuts. The plugin still reports a press on
 // them that moved a pixel ("update-end" ignores resizeStart/resizeEnd); acting on that
 // threw inside the plugin, which then reported it on every redraw and froze the page.
-function onDrag(region, side, done) {
-  const i = Number(region.id);
+function onDrag(i, side, t, done) {
   const cut = side === "start" ? i : i + 1;
   const isCut = (side === "start" || side === "end") && cut >= 1 && cut < plan?.segments.length;
   if ($("editor").disabled || !plan || !isCut) {
@@ -329,7 +333,7 @@ function onDrag(region, side, done) {
     return;
   }
   if (dragBase === null) dragBase = plan;
-  plan = moveCut(dragBase, cut, side === "start" ? region.start : region.end);
+  plan = moveCut(dragBase, cut, t);
   syncRegions();
   if (done) {
     if (plan !== dragBase) history.push(dragBase);
@@ -340,7 +344,6 @@ function onDrag(region, side, done) {
 }
 
 function onTime(t) {
-  $("time").textContent = `${clock(t, 1)} / ${clock(duration)}`;
   if (!plan) return;
   const i = segmentAt(plan, t);
   if (i === currentRow) return;
@@ -349,103 +352,44 @@ function onTime(t) {
   currentRow = i;
 }
 
-// --- transport ----------------------------------------------------------------------
+// --- transport (the toolbar's edits; play, seek, zoom and follow are wave.js's) ----------
 
-const now = () => (ws ? ws.getCurrentTime() : 0);
+const now = () => (wave ? wave.now() : 0);
 
 function jump(direction) {
-  if (!ws) return;
+  if (!wave) return;
   const t = now();
   const cuts = cutTimes(plan);
   const target =
     direction < 0 ? cuts.filter((c) => c < t - 0.25).pop() : cuts.find((c) => c > t + 0.01);
-  if (target !== undefined) ws.setTime(target);
+  if (target !== undefined) wave.setTime(target);
 }
 
 function checkCut(t) {
-  if (!ws) return;
+  if (!wave) return;
   const cuts = cutTimes(plan);
   if (t === undefined) {
     if (!cuts.length) return;
     const here = now();
     t = cuts.reduce((a, b) => (Math.abs(b - here) < Math.abs(a - here) ? b : a));
   }
-  ws.play(Math.max(0, t - CHECK_S), Math.min(duration, t + CHECK_S));
+  wave.play(Math.max(0, t - CHECK_S), Math.min(duration, t + CHECK_S));
 }
 
 function split() {
-  if (!commit(splitAt(plan, now()))) {
+  if (!plan || !commit(splitAt(plan, now()))) {
     say(`Can't split within ${MIN_SEGMENT_S} s of a cut or the ends.`, true);
   }
 }
 
-$("play").addEventListener("click", () => ws?.playPause());
+// What wave.js (here, or in the job list's dock) calls; see wave.js.
+const editor = {
+  onDrag, onTime, jump, checkCut, split, undo, attachWave, detachWave,
+  disabled: () => $("editor").disabled || plan === null,
+}; // prettier-ignore
+window.reviewEditor = editor;
 
-// −30 −5 −1 +1 +5 +30: move the playhead (playing or not), within the recording.
-const SEEK_S = [1, 5, 30];
-
-function seekBy(seconds) {
-  if (!ws) return;
-  ws.setTime(Math.min(Math.max(now() + seconds, 0), duration));
-}
-
-$("seek").replaceChildren(
-  ...[...SEEK_S.map((s) => -s).reverse(), ...SEEK_S].map((d) =>
-    el("button", { type: "button", title: `${d < 0 ? "Back" : "Forward"} ${Math.abs(d)} s`,
-                   onclick: () => seekBy(d) },
-       `${d < 0 ? "−" : "+"}${Math.abs(d)}`), // prettier-ignore
-  ),
-);
-$("prev").addEventListener("click", () => jump(-1));
-$("next").addEventListener("click", () => jump(1));
-$("check").addEventListener("click", () => checkCut());
-$("split").addEventListener("click", split);
-$("undo").addEventListener("click", undo);
-$("zoom").addEventListener("input", (e) => ws?.zoom(Number(e.target.value)));
-
-// Follow: the view scrolls with the playhead, keeping it centred. Off: the view stays
-// where it was put (the line may run off it), handy while dragging cuts.
-const scrollOptions = (follow) => ({ autoScroll: follow, autoCenter: follow });
-
-function setFollow(follow) {
-  $("follow").checked = follow;
-  ws?.setOptions(scrollOptions(follow));
-  try {
-    localStorage.setItem(FOLLOW_KEY, follow ? "1" : "0");
-  } catch {
-    /* storage blocked: the choice lasts for this page only */
-  }
-}
-
-try {
-  $("follow").checked = localStorage.getItem(FOLLOW_KEY) !== "0"; // on unless turned off
-} catch {
-  /* storage blocked: on */
-}
-$("follow").addEventListener("change", (e) => setFollow(e.target.checked));
-
-document.addEventListener("keydown", (e) => {
-  if (e.target.closest("input, select, textarea") || $("editor").disabled) return;
-  if ((e.ctrlKey || e.metaKey) && e.key === "z") {
-    e.preventDefault();
-    undo();
-    return;
-  }
-  if (e.ctrlKey || e.metaKey || e.altKey) return;
-  const actions = {
-    " ": () => ws?.playPause(),
-    "[": () => jump(-1),
-    "]": () => jump(1),
-    c: () => checkCut(),
-    s: split,
-    f: () => setFollow(!$("follow").checked),
-  };
-  const action = actions[e.key];
-  if (action) {
-    e.preventDefault();
-    action();
-  }
-});
+document.addEventListener("keydown", (e) => handleKey(e, wave, editor));
 
 // --- segment list -------------------------------------------------------------------
 
@@ -515,7 +459,7 @@ function segmentRow(s, i, n, number) {
     el(
       "div",
       { class: "tools" },
-      el("button", { type: "button", title: "play from the start", onclick: () => ws?.play(s.start_s) }, "▶"),
+      el("button", { type: "button", title: "play from the start", onclick: () => wave?.play(s.start_s) }, "▶"),
       i < n - 1 &&
         el("button", { type: "button", title: "merge with the next track",
                        onclick: () => commit(mergeWithNext(plan, i)) }, "Merge ↓"), // prettier-ignore
@@ -669,9 +613,7 @@ async function refresh() {
       say(`Exported ${job.tracks.length} tracks to ${job.album_dir}.`);
     } else if (reanalyzed) say("New plan ready.");
   }
-  if (plan && !ws && !busy(job)) {
-    initWave().catch((e) => say(`Waveform unavailable: ${e.message}`, true));
-  }
+  if (plan && !wave && !busy(job)) ensureWave();
   if (plan && (covers === null || finished) && !busy(job)) loadCovers();
 }
 
@@ -688,6 +630,11 @@ async function poll() {
   } finally {
     polling = false;
   }
+}
+
+// In a job's row: the glass starts from the cover the list preloaded, before any fetch.
+if (EMBED && ["thumbnail", "album", "file"].includes(START_COVER)) {
+  tellBackdrop(`/jobs/${encodeURIComponent(jobId)}/cover/${START_COVER}.jpg?v=0`);
 }
 
 refresh()

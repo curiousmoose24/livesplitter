@@ -33,11 +33,26 @@ HITS = ("rg-hits", "Greatest Hits", ["Compilation"], "2020-01-01")
 
 
 class FakeMusicBrainz:
-    def __init__(self, recordings: dict[str, list[dict]], live: list[dict] | None = None) -> None:
-        self.recordings, self.live, self.asked = recordings, live or [], []
+    """MusicBrainz (recording and release searches, a release group's releases) and Apple
+    Music's search, answering from what each test gives it."""
+
+    def __init__(
+        self,
+        recordings: dict[str, list[dict]],
+        live: list[dict] | None = None,
+        apple: list[dict] | None = None,
+        releases: list[dict] | None = None,
+    ) -> None:
+        self.recordings, self.live = recordings, live or []
+        self.apple, self.releases = apple or [], releases or []
+        self.asked = []
 
     def get_json(self, url, params=None, headers=None, ttl_s=None) -> Response:
         self.asked.append(url)
+        if url == coverart.ITUNES_SEARCH:
+            return Response(200, {"results": self.apple})
+        if url == coverart.MUSICBRAINZ_RELEASE and "release-group" in params:
+            return Response(200, {"releases": self.releases})
         if url == coverart.MUSICBRAINZ_RELEASE:
             return Response(200, {"releases": self.live})
         title = params["query"].split('"')[1]
@@ -109,3 +124,45 @@ def test_nothing_to_go_by() -> None:
     nobody = Priors(entries=[SetlistEntry(position=1, title="One")])
     assert coverart.find_album_cover(nobody, SETTINGS, mb, fetch=_fetch_all) is None
     assert mb.asked == [coverart.MUSICBRAINZ_RELEASE, coverart.MUSICBRAINZ_RECORDING]
+
+
+APPLE_ART = "https://is1-ssl.mzstatic.com/image/thumb/x/abc.jpg/100x100bb.jpg"
+
+
+def _apple(name: str, artist: str = ARTIST) -> dict:
+    return {"artistName": artist, "collectionName": name, "artworkUrl100": APPLE_ART}
+
+
+def test_the_streaming_cover_comes_first() -> None:
+    """Not a scan of the CD: Apple Music's artwork, as the streaming services show it."""
+    mb = FakeMusicBrainz({"One": [_rec("One", SECOND)]},
+                         apple=[_apple("Second Album", artist="Someone Else"),  # not theirs
+                                _apple("Second Album - EP")])  # fmt: skip
+    album, _ = coverart.find_album_cover(_priors("One"), SETTINGS, mb, fetch=_fetch_all)
+    assert album.source == "apple" and album.title == "Second Album"
+    assert album.url == "https://is1-ssl.mzstatic.com/image/thumb/x/abc.jpg/1200x1200bb.jpg"
+
+
+def test_then_the_albums_digital_release_then_whatever_there_is() -> None:
+    digital = {"id": "rel-digital", "date": "2014-06-01", "media": [{"format": "Digital Media"}],
+               "cover-art-archive": {"front": True}}  # fmt: skip
+    cd = {"id": "rel-cd", "date": "2014-05-01", "media": [{"format": "CD"}],
+          "cover-art-archive": {"front": True}}  # fmt: skip
+    mb = FakeMusicBrainz({"One": [_rec("One", SECOND)]}, apple=[_apple("Another Album")],
+                         releases=[cd, digital])  # fmt: skip
+    album, _ = coverart.find_album_cover(_priors("One"), SETTINGS, mb, fetch=_fetch_all)
+    assert (album.source, album.url) == (
+        "digital",
+        "https://coverartarchive.org/release/rel-digital/front-1200",
+    )
+    mb = FakeMusicBrainz({"One": [_rec("One", SECOND)]}, releases=[cd])
+    album, _ = coverart.find_album_cover(_priors("One"), SETTINGS, mb, fetch=_fetch_all)
+    assert album.source == "caa" and "release-group/rg-second" in album.url
+
+    def no_apple(url: str, settings: Settings) -> bytes | None:  # Apple's image won't load
+        return None if "mzstatic" in url else _fetch_all(url, settings)
+
+    mb = FakeMusicBrainz({"One": [_rec("One", SECOND)]}, apple=[_apple("Second Album")],
+                         releases=[digital])  # fmt: skip
+    album, _ = coverart.find_album_cover(_priors("One"), SETTINGS, mb, fetch=no_apple)
+    assert album.source == "digital"

@@ -174,6 +174,9 @@ and removing that one goes back to the `.env` key. The key is never shown again 
 - **User:** the entrypoint runs the service as `PUID:PGID` (default 1000:1000), so the
   albums it writes are owned by them. It only chowns `/config` and `/work`, never the
   media volumes. `UMASK` defaults to 022.
+- **GPU when idle:** once the queue is empty the models are unloaded, so the idle service
+  holds only the CUDA runtime (~100 MB of GPU memory) and uses no GPU. The next job
+  reloads them (a few seconds). `CS_KEEP_MODELS_LOADED=true` keeps them in memory instead.
 - **yt-dlp** is upgraded at every start (`CS_UPDATE_YTDLP=true`). Offline, it keeps the
   installed version.
 - **GPU check:** the build fails if torch has no kernels that run on sm_61 (`cs check

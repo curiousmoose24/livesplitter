@@ -11,6 +11,8 @@
   <script type="module" src="/static/review.js"></script>
 </head>
 <body>
+<!-- in a job's row on the job list: its cover art, which the glass panels frost -->
+<div id="glass-bg" class="glass-bg" aria-hidden="true"></div>
 <main>
   <header>
     <a href="/">← Jobs</a>
@@ -54,24 +56,12 @@
       </div>
     </section>
 
-    <section class="panel">
-      <div id="wave"></div>
-      <div class="transport">
-        <button id="play" type="button" title="Play / pause (space)">▶ Play</button>
-        <span id="seek" class="seek" role="group" aria-label="Move the playhead"></span>
-        <button id="prev" type="button" title="Previous cut ([)">⏮ Cut</button>
-        <button id="next" type="button" title="Next cut (])">Cut ⏭</button>
-        <button id="check" type="button" title="Play 5 s either side of the nearest cut (c)">◀▶ Check cut</button>
-        <button id="split" type="button" title="Split the segment at the playhead (s)">✂ Split here</button>
-        <button id="undo" type="button" title="Undo (Ctrl+Z)">↶ Undo</button>
-        <label class="small">Zoom <input id="zoom" type="range" min="0" max="200" step="5" value="0"></label>
-        <label class="small" title="Keep the playhead line in view while it plays (f)">
-          <input id="follow" type="checkbox" checked> Follow playhead</label>
-        <span id="time" class="time small"></span>
-      </div>
+    <!-- the waveform and its toolbar (wave.js); on the job list they're in its dock instead -->
+    <section class="panel wave-panel">
+      <div id="wave-home" class="wave-home"></div>
       <div class="keys small muted">
         <kbd>space</kbd> play/pause · <kbd>[</kbd> <kbd>]</kbd> previous/next cut ·
-        <kbd>c</kbd> check the nearest cut · <kbd>s</kbd> split here · <kbd>f</kbd> follow the playhead ·
+        <kbd>c</kbd> check the nearest cut · <kbd>s</kbd> split here · <kbd>f</kbd> follow the playhead · <kbd>+</kbd> <kbd>−</kbd> zoom ·
         drag a region edge to move a cut
       </div>
     </section>

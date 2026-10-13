@@ -48,11 +48,80 @@ main { max-width: 1100px; margin: 0 auto; padding: 16px; }
 html.embed main { max-width: none; padding: 12px; }
 html.embed main > header { display: none; }
 html.embed body { background: transparent; } /* the job list's blurred cover shows through */
-html.embed .panel { background: color-mix(in srgb, var(--panel) 72%, transparent); }
+
+/* --- liquid glass: a job's panels on the job list ----------------------------------------
+   The page draws the job's cover (.glass-bg, lightly blurred) and its panels are frosted
+   glass over it: translucent tint, backdrop blur and saturation, a bright rim, a sheen. */
+html.embed {
+  position: relative; min-height: 100%;
+  --glass: rgba(255, 255, 255, 0.6); /* light glass stays light over a dark cover */
+  --glass-strong: rgba(255, 255, 255, 0.8);
+  --glass-rim: rgba(255, 255, 255, 0.75);
+  --glass-edge: rgba(255, 255, 255, 0.35);
+  --glass-shade: rgba(20, 24, 40, 0.16);
+  --glass-wash: radial-gradient(60% 50% at 15% 10%, rgba(47, 111, 222, 0.35), transparent 70%),
+                radial-gradient(50% 45% at 85% 30%, rgba(217, 154, 30, 0.28), transparent 70%),
+                radial-gradient(60% 60% at 50% 95%, rgba(46, 158, 91, 0.25), transparent 70%);
+}
+@media (prefers-color-scheme: dark) {
+  html.embed {
+    --glass: rgba(28, 31, 38, 0.46);
+    --glass-strong: rgba(28, 31, 38, 0.66);
+    --glass-rim: rgba(255, 255, 255, 0.22);
+    --glass-edge: rgba(255, 255, 255, 0.08);
+    --glass-shade: rgba(0, 0, 0, 0.45);
+  }
+}
+.glass-bg { display: none; }
+html.embed .glass-bg { /* a colour wash; the cover fades in over it */
+  display: block; position: absolute; inset: 0; z-index: -1; overflow: hidden;
+  background: var(--glass-wash), var(--bg);
+}
+html.embed .glass-bg::after { /* the cover: blurred a little here, a lot more by the glass */
+  content: ""; position: absolute; inset: -40px;
+  background: center / cover no-repeat var(--glass-cover, none);
+  filter: blur(10px) saturate(1.5); opacity: 0; transition: opacity 0.5s ease;
+}
+html.embed .glass-bg.shown::after { opacity: 1; }
+@media not (prefers-color-scheme: dark) { /* light glass over a dark cover: lift what's under it */
+  html.embed .glass-bg::after { filter: blur(10px) saturate(1.5) brightness(1.3); }
+  html.embed .glass-bg.shown::after { opacity: 0.7; }
+}
+html.embed .panel {
+  position: relative; isolation: isolate;
+  background: linear-gradient(160deg, var(--glass-strong), var(--glass) 55%);
+  -webkit-backdrop-filter: blur(22px) saturate(180%);
+  backdrop-filter: blur(22px) saturate(180%);
+  border: 1px solid var(--glass-edge);
+  border-radius: 20px;
+  box-shadow: inset 0 1px 0 var(--glass-rim), inset 0 -1px 0 var(--glass-edge),
+              0 10px 30px var(--glass-shade);
+}
+html.embed .panel::before { /* the sheen: light caught on the top-left of the glass */
+  content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; pointer-events: none;
+  background: radial-gradient(120% 80% at 0% 0%, rgba(255, 255, 255, 0.35), transparent 45%);
+  mix-blend-mode: soft-light;
+}
+html.embed .panel :is(input, select, button:not(.primary):not(.danger):not([aria-pressed="true"])),
+html.embed .segment, html.embed .chip {
+  background: color-mix(in srgb, var(--glass-strong) 80%, transparent);
+  border-color: var(--glass-edge);
+}
+html.embed .panel :is(input, select, button) { border-radius: 12px; }
+html.embed .segment { border-radius: 14px; }
+html.embed .talk-mode button:first-child { border-radius: 12px 0 0 12px; }
+html.embed .talk-mode button:last-child { border-radius: 0 12px 12px 0; }
+html.embed .talk-mode button[aria-pressed="true"] { background: var(--accent); color: var(--accent-text); }
+html.embed .cover-img { border-radius: 14px; box-shadow: 0 6px 18px var(--glass-shade); }
+@media (prefers-reduced-transparency: reduce) {
+  html.embed .panel { background: var(--panel); backdrop-filter: none; -webkit-backdrop-filter: none; }
+  html.embed .glass-bg { display: none; }
+}
 tr.review-row > td { padding: 0; }
 .review-wrap {
   position: relative; overflow: hidden; height: 0; margin-bottom: 12px;
-  border-radius: 10px; background: var(--bg); transition: height 0.32s ease;
+  border-radius: 22px; background: var(--bg); transition: height 0.32s ease;
+  box-shadow: inset 0 0 0 1px var(--line);
 }
 .review-wrap.closing { margin-bottom: 0; transition: height 0.32s ease, margin 0.32s ease; }
 .review-wrap .backdrop {
@@ -153,6 +222,8 @@ table.jobs th, table.jobs td { text-align: left; padding: 8px 6px; border-bottom
 table.jobs th { font-weight: 600; color: var(--muted); font-size: 0.85rem; }
 table.jobs td.num { font-variant-numeric: tabular-nums; }
 table.jobs tr.clickable { cursor: pointer; }
+/* the artist opens the job like the rest of its row (and Ctrl+click: its own page): no link look */
+table.jobs a.artist { color: inherit; text-decoration: none; }
 table.jobs tr.clickable:hover { background: var(--chip); }
 .source { overflow-wrap: anywhere; }
 table.jobs td.link { white-space: nowrap; }
@@ -174,6 +245,9 @@ table.jobs tr.removing { opacity: 0; transition: opacity 0.2s; }
 .cover-img { width: 88px; height: 88px; object-fit: cover; border-radius: 6px; border: 1px solid var(--line); }
 .cover-pick { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .cover-pick label { display: flex; flex-direction: column; gap: 2px; font-size: 0.85rem; color: var(--muted); }
+.zoom { display: inline-flex; align-items: center; gap: 2px; }
+.zoom button { min-width: 2.2em; padding-inline: 8px; }
+.zoom-level { min-width: 3.2em; text-align: center; font-variant-numeric: tabular-nums; }
 .seek { display: inline-flex; flex-wrap: wrap; gap: 2px; }
 .seek button { min-width: 2.6em; padding-inline: 6px; font-variant-numeric: tabular-nums; }
 .bubble {
@@ -360,3 +434,84 @@ table.files th, table.files td { text-align: left; padding: 4px 6px; border-bott
 table.files th { font-weight: 600; color: var(--muted); }
 table.files .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 table.files tr.total td { border-bottom: 0; }
+
+/* --- the job list: the whole window, jobs | add a recording, waveform dock ----------- */
+body.app {
+  height: 100vh; height: 100dvh; overflow: hidden;
+  display: grid; grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr); /* the window's width: a zoomed waveform can't widen it */
+}
+.app-head {
+  display: flex; align-items: center; gap: 8px 16px; margin: 0;
+  padding: 10px 16px; border-bottom: 1px solid var(--line); background: var(--panel);
+}
+.app-head .settings-button { margin-left: auto; }
+.app-main {
+  display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 1fr);
+  gap: 12px; padding: 12px 16px; min-height: 0;
+}
+.pane {
+  min-height: 0; overflow: auto; background: var(--panel);
+  border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px;
+}
+.add-pane .link-row input { flex: 1; min-width: 0; width: auto; }
+.add-pane .drop { min-height: 140px; }
+
+/* the open job's tracklist, under "Add a recording" */
+.tracklist { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); }
+.tl-album { display: flex; gap: 10px; align-items: flex-start; margin-bottom: 10px; }
+.tl-cover { width: 64px; height: 64px; border-radius: 8px; object-fit: cover; flex: none; border: 1px solid var(--line); }
+.tl-meta { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 1px 8px; margin: 0; font-size: 0.82rem; min-width: 0; }
+.tl-meta dt { color: var(--muted); }
+.tl-meta dd { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tl-meta .tl-folder { font-family: ui-monospace, monospace; font-size: 0.75rem; }
+.tl-tracks { width: 100%; border-collapse: collapse; font-size: 0.85rem; table-layout: fixed; }
+.tl-tracks th, .tl-tracks td { padding: 4px 4px; border-bottom: 1px solid var(--line); text-align: left; }
+.tl-tracks th { color: var(--muted); font-weight: 600; font-size: 0.78rem; }
+.tl-tracks th:nth-child(1) { width: 2em; }
+.tl-tracks th:nth-child(3), .tl-tracks th:nth-child(4) { width: 4.2em; }
+.tl-tracks .num { text-align: right; font-variant-numeric: tabular-nums; }
+.tl-title { overflow-wrap: anywhere; }
+.tl-title .chip { margin-left: 4px; font-size: 0.7rem; padding: 0 6px; }
+.tl-mb { margin-left: 4px; font-size: 0.65rem; color: var(--muted); border: 1px solid var(--line); border-radius: 4px; padding: 0 3px; }
+.tl-tracks tfoot td { border-bottom: 0; }
+
+.dock {
+  position: relative; height: 240px; display: flex; flex-direction: column;
+  background: var(--panel); border-top: 1px solid var(--line); padding: 4px 16px 10px;
+}
+.dock-grip {
+  position: absolute; left: 0; right: 0; top: -5px; height: 10px; cursor: ns-resize; z-index: 2;
+}
+.dock-grip::after { /* a handle to see */
+  content: ""; position: absolute; left: 50%; top: 3px; width: 48px; height: 4px; margin-left: -24px;
+  border-radius: 2px; background: var(--line);
+}
+.dock-grip:hover::after, .dock-grip:focus-visible::after, body.resizing .dock-grip::after { background: var(--accent); }
+body.resizing { cursor: ns-resize; user-select: none; }
+body.resizing iframe { pointer-events: none; } /* the drag isn't lost over a job's page */
+.dock-title { padding: 4px 0; }
+.dock-body { flex: 1; min-height: 0; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.dock-body .wave-box { flex: 1; min-height: 48px; }
+.wave-box { min-width: 0; max-width: 100%; overflow: hidden; } /* zoomed, it scrolls inside: never wider */
+.dock-empty { margin: auto; }
+
+/* the waveform on the review page itself; inside a job's row it is in the dock */
+.wave-home .wave-box { height: 110px; }
+.wave-home .transport { margin-top: 8px; }
+html.embed .wave-panel { display: none; }
+
+.settings-dialog { width: min(760px, 94vw); max-height: 88vh; padding: 0; border: 1px solid var(--line);
+                   border-radius: 12px; background: var(--bg); color: var(--text); }
+.settings-dialog::backdrop { background: rgba(0, 0, 0, 0.4); }
+.settings-body { padding: 14px 16px; display: flex; flex-direction: column; gap: 12px; }
+.settings-head { display: flex; align-items: center; justify-content: space-between; }
+.settings-head h2 { margin: 0; }
+
+@media (max-width: 900px) { /* one column; the page scrolls, the dock stays at the bottom */
+  body.app { height: auto; overflow: visible; display: block; }
+  .app-main { grid-template-columns: minmax(0, 1fr); }
+  .pane { overflow: visible; }
+  .jobs-pane { overflow-x: auto; } /* the table scrolls sideways in its pane, not the page */
+  .dock { position: sticky; bottom: 0; height: 200px; }
+}

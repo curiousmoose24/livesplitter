@@ -35,7 +35,7 @@ from concert_splitter.signals.cache import signal_cache_key
 log = logging.getLogger(__name__)
 
 CACHE_FILE = "signals_structure.npz"
-CACHE_VERSION = 1
+CACHE_VERSION = 2  # 2: level_db
 
 SR = ANALYSIS_SAMPLE_RATE
 HOP = 512  # feature frames: ~43 per second
@@ -76,7 +76,8 @@ _FPS = SR / HOP
 
 
 def structure_signals(assets: AudioAssets, settings: Settings) -> SignalSet:
-    """``novelty``, ``tempo_change``, ``key_change``, ``rms_db``, ``energy_dip``, ``silence``."""
+    """``novelty``, ``tempo_change``, ``key_change``, ``rms_db`` (and unsmoothed ``level_db``),
+    ``energy_dip``, ``silence``."""
     n_frames = frame_count(assets.duration_s)
     cache = assets.analysis_wav.parent / CACHE_FILE
     key = signal_cache_key(
@@ -116,7 +117,10 @@ def structure_signals(assets: AudioAssets, settings: Settings) -> SignalSet:
     progress.step("Finding tempo, key and loudness changes")
     tempo = on_grid(tempo_change(feats.onset, feats.n_blocks))
     key_ch = on_grid(key_change(feats.chroma_blocks()))
-    rms_db, dip = energy(fit_length(feats.frame_power, n_frames))
+    power = fit_length(feats.frame_power, n_frames)
+    rms_db, dip = energy(power)
+    # unsmoothed, per 0.1 s frame: where a sound stops, to the frame (task 08 cuts banter there)
+    level_db = np.maximum(10.0 * np.log10(np.maximum(power, 1e-30)), SILENCE_DB).astype(np.float32)
     timings["tempo_key_energy_s"] = time.perf_counter() - t
     t = time.perf_counter()
     progress.step(f"Finding silences (below {settings.silence_threshold_db:g} dB)")
@@ -131,6 +135,7 @@ def structure_signals(assets: AudioAssets, settings: Settings) -> SignalSet:
             "tempo_change": tempo,
             "key_change": key_ch,
             "rms_db": rms_db,
+            "level_db": level_db,
             "energy_dip": dip,
             "silence": silence,
         },

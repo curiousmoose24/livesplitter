@@ -29,3 +29,5 @@ Put this in `concert_splitter/signals/structure.py`, with one entry point: `stru
 - `key_change` is `(1 − r) / 2` over the 24 key-correlation vectors of the 15 s windows on either side. It is weighted by key strength (best correlation × chroma peakiness), so applause and noise give no key change.
 - `silence` thresholds are `CS_SILENCE_THRESHOLD_DB` and `CS_SILENCE_MIN_S`.
 - On CPU, a 2-hour show takes about 18 s with 4 feature threads, about 430 MB above the import baseline.
+
+**Addendum — `level_db`:** the frame power in dBFS per 0.1 s frame, unsmoothed (`rms_db` is smoothed over 0.5 s), so task 08 can find where a song's last sound stops to the frame. Structure cache version 2.

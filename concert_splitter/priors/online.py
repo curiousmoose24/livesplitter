@@ -53,7 +53,8 @@ def _shared_client(cache_dir: Path) -> HttpClient:
     return HttpClient(
         JsonCache(cache_dir),
         # MusicBrainz allows 1 req/s; setlist.fm standard keys allow 2 req/s.
-        min_interval_s={"musicbrainz.org": 1.0, "api.setlist.fm": 0.5},
+        # the iTunes Search API allows about 20 requests a minute (album covers)
+        min_interval_s={"musicbrainz.org": 1.0, "api.setlist.fm": 0.5, "itunes.apple.com": 3.0},
     )
 
 

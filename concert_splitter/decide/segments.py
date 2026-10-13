@@ -6,7 +6,8 @@ The boundaries from alignment become final cut points:
    (applause and/or banter; dips under 1 s are bridged).
 2. The gap policy picks the cut inside it: its end (``to_previous``: the applause stays
    with the song that earned it), its start (``to_next``), or both with a banter segment
-   between (``separate_if_long``, for gaps of at least ``banter_separate_min_s``).
+   between (``separate_if_long``, for gaps of at least ``banter_separate_min_s``, or with
+   at least ``banter_separate_talk_s`` of transcribed talk in them).
 3. Snapping moves the cut to the quietest frame (lowest ``rms_db``) within
    ``±snap_window_s``, never out of the gap; without a gap, to the nearest local minimum.
 4. A pre-show or post-show stretch without music becomes banter if longer than 60 s
@@ -55,6 +56,23 @@ TALK_BRIDGE_S = 2.0  # pauses shorter than this don't end a run of talk (no cut 
 LONG_TALK_BRIDGE_S = 5.0  # nor an interviewer's pause the talk of long_talk()
 HINT_INTO_SONG_S = 5.0  # a hint's song: the one playing this long after the music starts
 MIN_SPACING_S = 0.5  # cuts closer than this collapse into one
+# A banter runs on to where the music comes back, if it does this soon after the gap
+# (quiet, more talk, a laugh); its end is the quietest point between its last word and it.
+SPOKEN_LOOKAHEAD_S = 20.0
+# A banter after a song starts in the first quiet after the song's last sound. The song's
+# sound runs on past where the music stops (the smoothed mask) while the tagger still hears
+# some music (MUSIC_TAIL_PROB) or the applause it earned (APPLAUSE_TAIL_PROB) in a frame
+# this far above the quiet (TAIL_ABOVE_FLOOR_DB), with pauses shorter than TAIL_GAP_S (a
+# last note after a breath); a lone click later is not the song. Then the first frame
+# within QUIET_MARGIN_DB of the quietest one before the first word: a breath, mouth noise,
+# the band getting settled after it are the banter's. The music is looked for up to
+# TAIL_LOOKBACK_S before the first word.
+MUSIC_TAIL_PROB = 0.1
+APPLAUSE_TAIL_PROB = 0.5
+TAIL_LOOKBACK_S = 60.0
+TAIL_ABOVE_FLOOR_DB = 10.0
+TAIL_GAP_S = 1.0
+QUIET_MARGIN_DB = 3.0
 BANTER_TITLE = "Banter"
 INTRO_TITLE = "Intro"  # banter before the first song
 OUTRO_TITLE = "Outro"  # ... and after the last one
@@ -90,15 +108,20 @@ def build_plan(
         for lo, hi in long_talk(signals, settings.banter_separate_min_s):
             gaps[lo:hi] = True
     rms = signals["rms_db"].astype(np.float64) if "rms_db" in signals else None
+    tail = None
+    if "level_db" in signals and "music" in signals:  # (applause: none from older signal sets)
+        applause = signals["applause"] if "applause" in signals else np.zeros(signals.n_frames)
+        tail = tuple(np.asarray(x, dtype=np.float64)
+                     for x in (signals["level_db"], signals["music"], applause))  # fmt: skip
 
+    music = music_mask(signals)
     edges: list[Edge] = []
     for b in sorted(boundaries, key=lambda x: x.time_s):
         if 0.0 < b.time_s < duration_s:
-            edges.extend(place(b, gaps, rms, hop, duration_s, settings, talk))
+            edges.extend(place(b, gaps, rms, hop, duration_s, settings, talk, music, tail))
     edges = _dedupe(edges)
     kinds = _kinds(edges)
 
-    music = music_mask(signals)
     if music is not None:
         edges, kinds = _trim_ends(edges, kinds, music, signals, rms, duration_s, settings, talk)
     edges, kinds, merged = _merge_short(edges, kinds, duration_s, settings.min_song_s)
@@ -262,10 +285,15 @@ def place(
     duration_s: float,
     settings: Settings,
     talk: np.ndarray | None = None,
+    music: np.ndarray | None = None,
+    tail: tuple[np.ndarray, np.ndarray, np.ndarray] | None = None,
 ) -> list[Edge]:
     """The cut(s) for one boundary under the gap policy (two around a separate banter).
 
     A cut never goes inside a run of talk: "... this next one is called X" stays whole.
+    A separate banter starts in the first quiet after the song's last sound or its applause
+    (``tail``: the unsmoothed level, the tagger's music and applause, per frame), and ends
+    where the music comes back.
     """
     w = settings.snap_window_s
     region = gap_region(gaps, b.time_s, hop, w) if gaps is not None else None
@@ -281,10 +309,35 @@ def place(
     a, z = region[0] * hop, region[1] * hop
     gap = f"gap {z - a:.0f} s"
     policy = settings.gap_policy
-    if policy == "separate_if_long" and z - a >= settings.banter_separate_min_s:
+    spoken_s = float(talk[region[0] : region[1]].sum()) * hop if talk is not None else 0.0
+    long_enough = z - a >= settings.banter_separate_min_s
+    spoken = spoken_s >= settings.banter_separate_talk_s > 0  # talk between songs: banter
+    if policy == "separate_if_long" and (long_enough or spoken):
+        if not long_enough:
+            gap = f"gap {z - a:.0f} s with {spoken_s:.0f} s of talk"
         start = snap(rms, *clear_of_talk(talk, a, min(z, a + w), hop, after=False), a, hop)
+        # the song's last sound, then whatever comes before the first word (an announcer's
+        # breath, mouth noise: under Whisper's radar): cut in the first quiet between
+        quiet = first_quiet(tail, music, start, hop) if tail is not None else None
+        if quiet is not None:
+            start = quiet
+        elif (
+            not long_enough
+            and (ended := music_ended(music, region[0], hop)) is not None
+            and ended < start
+        ):  # older signals without level_db: the quietest point between
+            start = snap(rms, ended, start, ended, hop)
         lo, hi = clear_of_talk(talk, max(start + hop, z - w), z, hop, after=True)
-        end = snap(rms, lo, hi, z, hop)
+        # long or short, banter ends where the music comes back: a laugh or a breath after
+        # the last word (no transcript) and the quiet before the song are banter, not song
+        back = music_back(music, region[1], hop)
+        if back is not None and back > hi:  # the quiet (and any talk) before the song: banter
+            # the quietest point from the last word to the music: a song can rise out of the
+            # quiet before the tagger calls it music, so not just the moment before it
+            lo, hi = clear_of_talk(talk, hi, back, hop, after=True)
+            end = snap(rms, lo, min(hi, back), back, hop)
+        else:
+            end = snap(rms, lo, hi, z, hop)
         return [
             edge(start, f"{gap}: banter starts", banter_after=True),
             edge(end, f"{gap}: banter ends"),
@@ -294,6 +347,60 @@ def place(
         return [edge(snap(rms, lo, hi, a, hop), f"{gap}: cut at its start")]
     lo, hi = clear_of_talk(talk, max(a, z - w), z, hop, after=True)
     return [edge(snap(rms, lo, hi, z, hop), f"{gap}: cut at its end")]
+
+
+def music_back(music: np.ndarray | None, i: int, hop: float) -> float | None:
+    """Where the music comes back at or after frame ``i`` (within SPOKEN_LOOKAHEAD_S)."""
+    if music is None or i >= len(music):
+        return None
+    ahead = np.flatnonzero(music[i : i + round(SPOKEN_LOOKAHEAD_S / hop)])
+    return float((i + ahead[0]) * hop) if len(ahead) else None
+
+
+def first_quiet(
+    tail: tuple[np.ndarray, np.ndarray, np.ndarray],
+    mask: np.ndarray | None,
+    before_s: float,
+    hop: float,
+) -> float | None:
+    """The centre of the first quiet frame after the song's last sound, before ``before_s``
+    (see MUSIC_TAIL_PROB and the rest). ``tail``: the unsmoothed level, the tagger's music
+    and applause per frame; ``mask``: where the music is (music_mask)."""
+    level, music, applause = tail
+    end = min(len(level), round(before_s / hop))
+    lo = max(0, end - round(TAIL_LOOKBACK_S / hop))
+    if mask is None:
+        return None
+    on = np.flatnonzero(mask[lo:end])
+    if not len(on):
+        return None
+    last = lo + int(on[-1])  # the music's last frame, as the mask has it
+    if last + 1 >= end:
+        return None
+    floor = float(level[last + 1 : end].min())
+    heard = (music >= MUSIC_TAIL_PROB) | (applause >= APPLAUSE_TAIL_PROB)  # the song, its applause
+    sounding = heard & (level >= floor + TAIL_ABOVE_FLOOR_DB)
+    gap = round(TAIL_GAP_S / hop)
+    for k in range(last + 1, end):  # its sound runs on, through short pauses
+        if sounding[k]:
+            if k - last > gap:
+                break
+            last = k
+    first = last + 1
+    if first >= end:
+        return None
+    seg = level[first:end]
+    k = int(np.flatnonzero(seg <= seg.min() + QUIET_MARGIN_DB)[0])
+    return float((first + k + 0.5) * hop)
+
+
+def music_ended(music: np.ndarray | None, i: int, hop: float) -> float | None:
+    """Where the music before frame ``i`` stopped (within SPOKEN_LOOKAHEAD_S of it)."""
+    if music is None or i <= 0:
+        return None
+    lo = max(0, i - round(SPOKEN_LOOKAHEAD_S / hop))
+    before = np.flatnonzero(music[lo:i])
+    return float((lo + before[-1] + 1) * hop) if len(before) else None
 
 
 def _dedupe(edges: list[Edge]) -> list[Edge]:

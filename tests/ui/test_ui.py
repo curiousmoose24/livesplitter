@@ -78,6 +78,7 @@ def test_pages_and_scripts_are_served(client: TestClient) -> None:
         "sources.js",
         "apikey.js",
         "copy.js",
+        "wave.js",
     ):
         r = client.get(f"/static/{name}")
         assert r.status_code == 200, name
@@ -85,7 +86,7 @@ def test_pages_and_scripts_are_served(client: TestClient) -> None:
         assert r.headers["cache-control"] == "no-cache", name
         assert client.get(f"/static/{name}", headers={"if-none-match": r.headers["etag"]}
                           ).status_code == 304  # fmt: skip
-    script = (ROOT / "concert_splitter/ui/static/review.js").read_text()
+    script = (ROOT / "concert_splitter/ui/static/wave.js").read_text()  # the waveform: both pages
     for imported in ("./vendor/wavesurfer-7.12.12/wavesurfer.esm.js",
                      "./vendor/wavesurfer-7.12.12/regions.esm.js"):  # fmt: skip
         assert imported in script
@@ -877,3 +878,45 @@ def test_the_cover_choice_is_saved_with_the_plan(client: TestClient, store: JobS
     assert (
         client.post(f"/jobs/{record.id}/plan", json={**plan, "cover": "poster"}).status_code == 422
     )
+
+
+@needs_ffmpeg
+def test_a_squared_cover_is_made_once_and_again_when_its_picture_changes(tmp_path: Path) -> None:
+    pic = tmp_path / "thumbnail.jpg"
+    _image(pic, "red", "64x36")
+    made = media.cover_preview(pic, tmp_path, "thumbnail")
+    assert made.name == "cover-preview-thumbnail.jpg"
+    first = made.stat().st_mtime_ns
+    assert media.cover_preview(pic, tmp_path, "thumbnail").stat().st_mtime_ns == first  # kept
+    os.utime(pic, ns=(first + 10**9, first + 10**9))  # the picture changed
+    assert media.cover_preview(pic, tmp_path, "thumbnail").stat().st_mtime_ns > first
+
+
+def test_job_summaries_carry_the_cover_choice(client: TestClient, store: JobStore,
+                                               settings: Settings) -> None:  # fmt: skip
+    record = _analyzed(store, settings)
+    listed = next(j for j in client.get("/jobs").json() if j["id"] == record.id)
+    assert (listed["cover"], listed["has_thumbnail"]) == (None, False)
+    store.update(record.id, plan=record.plan.model_copy(update={"cover": "album"}))
+    listed = next(j for j in client.get("/jobs").json() if j["id"] == record.id)
+    assert listed["cover"] == "album"
+
+
+@needs_ffmpeg
+def test_the_tracklist_is_what_export_would_write(client: TestClient, store: JobStore,
+                                                  settings: Settings) -> None:  # fmt: skip
+    record = _analyzed(store, settings, seconds=100.0)  # plan_for: One 0-40, Two 40-100
+    plan = client.get(f"/jobs/{record.id}").json()["plan"]
+    t = client.post(f"/jobs/{record.id}/tracklist", json=plan).json()
+    assert (t["artist"], t["ext"], t["genre"]) == ("The Band", ".flac", "Live")  # a WAV: FLAC
+    got = [(x["number"], x["title"], x["file"], x["start_s"], x["end_s"]) for x in t["tracks"]]
+    assert got == [(1, "One", "01 - One.flac", 0.0, 40.0), (2, "Two", "02 - Two.flac", 40.0, 100.0)]
+    assert t["folder"].startswith(str(settings.output_dir / "The Band"))
+    # an unsaved edit: the second one deleted, the first renamed
+    plan["segments"][0]["title"] = "Renamed"
+    plan["segments"][1]["skip"] = True
+    t = client.post(f"/jobs/{record.id}/tracklist", json=plan).json()
+    assert [x["file"] for x in t["tracks"]] == ["01 - Renamed.flac"]
+    assert (
+        client.get(f"/jobs/{record.id}").json()["plan"]["segments"][0]["title"] == "One"
+    )  # not saved

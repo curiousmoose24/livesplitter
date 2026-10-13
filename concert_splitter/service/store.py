@@ -45,6 +45,8 @@ SELECT id, status, source, pending, created_at,
        json_extract(record, '$.plan.priors.artist') AS artist,
        json_extract(record, '$.plan.priors.date') AS date,
        coalesce(json_array_length(record, '$.plan.segments'), 0) AS n_segments,
+       json_extract(record, '$.plan.cover') AS cover,
+       json_extract(record, '$.assets.source_meta.thumbnail') IS NOT NULL AS has_thumbnail,
        (SELECT min(json_extract(b.value, '$.confidence'))
           FROM json_each(record, '$.plan.boundaries') AS b) AS min_confidence
 FROM jobs ORDER BY created_at DESC

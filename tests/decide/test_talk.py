@@ -7,7 +7,7 @@ from concert_splitter.config import FRAME_HOP_S, Settings
 from concert_splitter.decide import segments as sg
 from concert_splitter.decide.align import align
 from concert_splitter.decide.talk import STUB_S, Excision, align_around_talk, talk_blocks
-from concert_splitter.models import Job, Priors, SetlistEntry, SignalSet, SourceKind
+from concert_splitter.models import Boundary, Job, Priors, SetlistEntry, SignalSet, SourceKind
 
 HOP = FRAME_HOP_S
 JOB = Job(source="https://youtu.be/x", kind=SourceKind.youtube)
@@ -72,9 +72,12 @@ def test_an_interview_becomes_banter_between_the_songs() -> None:
     signals = session()
     got = _plan(signals, align_around_talk(PRIORS, signals, DURATION_S, SETTINGS))
     kinds = [k for k, _, _ in got]
-    assert kinds == ["banter", "song", "song", "banter", "song", "banter", "song", "banter"]
+    # the 6 s "it's ..., live on KEXP" after the first song is banter too (it is talk)
+    assert kinds == ["banter", "song", "banter", "song", "banter", "song", "banter", "song",
+                     "banter"]  # fmt: skip
     cuts = [start for _, start, _ in got[1:]]  # intro, songs and talk, outro
-    assert cuts == pytest.approx([15.0, 227.0, 488.0, 1155.0, 1347.0, 1406.0, 1748.0], abs=3.5)
+    assert cuts == pytest.approx([15.0, 224.0, 230.0, 488.0, 1155.0, 1347.0, 1406.0, 1748.0],
+                                 abs=3.5)  # fmt: skip
 
 
 def test_without_the_excision_the_cuts_land_inside_the_interview() -> None:
@@ -82,8 +85,10 @@ def test_without_the_excision_the_cuts_land_inside_the_interview() -> None:
     signals = session()
     cuts = [b.time_s for b in align(PRIORS, signals, DURATION_S, SETTINGS)]
     assert any(500.0 < t < 1140.0 for t in cuts)
-    kinds = [k for k, _, _ in _plan(signals, align(PRIORS, signals, DURATION_S, SETTINGS))]
-    assert kinds[1:-1].count("banter") < 2  # between the intro and the outro
+    got = _plan(signals, align(PRIORS, signals, DURATION_S, SETTINGS))
+    # the cut spent in the interview is missing later: a song short, the talk at 1347 s lost
+    assert sum(k == "song" for k, _, _ in got) < len(PRIORS.entries)
+    assert not any(k == "banter" and abs(a - 1347.0) < 5.0 for k, a, _ in got)
 
 
 def test_an_interview_stays_with_the_song_under_to_previous() -> None:
@@ -187,3 +192,122 @@ def test_talk_that_began_before_the_last_cut_is_no_outro() -> None:
     times = [e.time_s for e in edges]
     assert times == sorted(times) and times[-1] > 300.0
     assert kinds[-1] == "banter" and "music ends" in edges[-1].reasons
+
+
+def _gap_with_talk(talk_s: float, quiet_after_s: float = 0.0) -> tuple:
+    """Music to 100 s, a gap with ``talk_s`` of talk from 101 s, then quiet, then music."""
+    n = _f(300.0)
+    music, banter, gap = np.ones(n), np.zeros(n), np.zeros(n)
+    rms = np.full(n, -20.0)
+    talk_end = 101.0 + talk_s
+    back = talk_end + quiet_after_s + 1.0
+    music[_f(100.0) : _f(back)] = 0.0
+    gap[_f(100.5) : _f(talk_end + 0.5)] = 0.9
+    banter[_f(101.0) : _f(talk_end)] = 1.0
+    rms[_f(100.0) : _f(back)] = -55.0
+    signals = SignalSet(signals={"music": music, "banter": banter, "gap_score": gap, "rms_db": rms})
+    return signals, back
+
+
+def _cuts(signals: SignalSet) -> list:
+    b = Boundary(time_s=103.0, confidence=0.9)
+    return sg.place(b, sg.gap_mask(signals), signals["rms_db"].astype(float), HOP, 300.0, SETTINGS,
+                    sg.talk_mask(signals), sg.music_mask(signals))  # fmt: skip
+
+
+def test_a_short_gap_with_talk_in_it_is_banter_up_to_the_music() -> None:
+    """ "That sounds so good, it's ..., live on KEXP": 6 s, then 3 s quiet, then the song."""
+    signals, back = _gap_with_talk(6.0, quiet_after_s=3.0)
+    start, end = _cuts(signals)
+    assert start.banter_after and start.time_s <= 101.0  # before the first word
+    assert back - 1.5 - 0.1 <= end.time_s <= back  # the quiet before the song is banter too
+    assert any("of talk" in r for r in start.reasons)
+
+
+def test_a_quick_thank_you_stays_with_its_song() -> None:
+    signals, _ = _gap_with_talk(2.0)
+    (cut,) = _cuts(signals)  # one cut: no banter segment
+    assert not cut.banter_after and cut.time_s >= 103.0  # after the talk, as before
+    off = Settings(gap_policy="separate_if_long", banter_separate_talk_s=0)
+    signals, _ = _gap_with_talk(10.0)
+    b = Boundary(time_s=103.0, confidence=0.9)
+    assert len(sg.place(b, sg.gap_mask(signals), signals["rms_db"].astype(float), HOP, 300.0, off,
+                        sg.talk_mask(signals), sg.music_mask(signals))) == 1  # fmt: skip
+
+
+def test_noise_before_the_first_word_is_banter_not_song() -> None:
+    """KEXP: the song ends, a moment of silence, then mouth noise Whisper didn't transcribe,
+    then the announcer. The cut goes in the silence, before the noise."""
+    signals, _ = _gap_with_talk(6.0, quiet_after_s=3.0)
+    rms = signals["rms_db"].copy()
+    rms[_f(100.0) : _f(100.4)] = -62.0  # the song's last echo dies away
+    rms[_f(100.4) : _f(101.0)] = -50.0  # mouth noise, then the first word at 101 s
+    signals = SignalSet(signals={**signals.signals, "rms_db": rms})
+    start, _ = _cuts(signals)
+    assert 100.0 <= start.time_s <= 100.4
+
+
+def test_banter_ends_in_the_silence_before_the_song() -> None:
+    """KEXP at 19:15: a laugh after the last word (no transcript), silence, and the song
+    rising out of it before the tagger calls it music. The cut is in the silence."""
+    signals, back = _gap_with_talk(6.0, quiet_after_s=5.0)  # talk 101-107 s, music at 113 s
+    rms = signals["rms_db"].copy()
+    rms[_f(107.0) : _f(108.0)] = -30.0  # the laugh
+    rms[_f(108.0) : _f(109.5)] = -62.0  # silence
+    rms[_f(109.5) : _f(back)] = np.linspace(-50.0, -25.0, _f(back) - _f(109.5))  # the song rising
+    signals = SignalSet(signals={**signals.signals, "rms_db": rms})
+    _, end = _cuts(signals)
+    assert 108.0 <= end.time_s <= 109.5
+
+
+def test_a_songs_last_note_stays_and_a_later_click_goes_to_the_banter() -> None:
+    """KEXP at 8:07: the music fades, a last note 0.8 s later, quiet, then mouth noise and
+    a click the tagger half hears as music, then the announcer. The cut is in the quiet."""
+    n = _f(300.0)
+    music, banter, gap = np.ones(n), np.zeros(n), np.zeros(n)
+    level = np.full(n, -20.0)
+    music[_f(100.0) :] = 0.05
+    music[_f(140.0) :] = 1.0  # the next song
+    level[_f(100.0) : _f(140.0)] = -58.0
+    level[_f(100.8) : _f(101.0)] = -32.0  # the last note, after a pause
+    music[_f(100.8) : _f(101.0)] = 0.15
+    level[_f(101.3) : _f(102.0)] = -53.0  # mouth noise
+    level[_f(102.2) : _f(102.3)] = -45.0  # a click
+    music[_f(102.2) : _f(102.3)] = 0.18
+    banter[_f(102.5) : _f(110.0)] = 1.0  # the announcer
+    gap[_f(102.5) : _f(110.0)] = 0.9
+    level[_f(102.5) : _f(110.0)] = -20.0
+    signals = SignalSet(signals={"music": music, "banter": banter, "gap_score": gap,
+                                 "rms_db": level.copy(), "level_db": level})  # fmt: skip
+    tail = (signals["level_db"].astype(float), signals["music"].astype(float), np.zeros(n))
+    b = Boundary(time_s=105.0, confidence=0.9)
+    start, _ = sg.place(b, sg.gap_mask(signals), signals["rms_db"].astype(float), HOP, 300.0,
+                        SETTINGS, sg.talk_mask(signals), sg.music_mask(signals), tail)  # fmt: skip
+    assert 101.0 <= start.time_s <= 101.3  # after the last note, before the noise
+
+
+def test_the_applause_stays_with_the_song_and_the_setting_up_goes_to_the_banter() -> None:
+    """Tiny Desk at 3:25: the song, its applause, then the band getting settled (shuffles,
+    a tuning note) for 18 s, then talk. The song ends after its applause."""
+    n = _f(300.0)
+    music, banter, gap, applause = np.ones(n), np.zeros(n), np.zeros(n), np.zeros(n)
+    level = np.full(n, -20.0)
+    music[_f(100.0) : _f(150.0)] = 0.04
+    applause[_f(100.5) : _f(108.0)] = 0.85
+    gap[_f(100.5) : _f(108.0)] = 0.85
+    level[_f(108.0) : _f(150.0)] = -55.0
+    level[_f(115.0) : _f(116.0)] = -31.0  # chairs, a cable
+    level[_f(121.0) : _f(121.5)] = -27.0  # a tuning note
+    music[_f(121.0) : _f(121.5)] = 0.78
+    for a, b in ((126.0, 128.5), (132.0, 138.0)):  # "we're going to sit ...", the band introduced
+        banter[_f(a) : _f(b)] = 1.0
+        gap[_f(a) : _f(b)] = 0.95  # banter_signals: talk without music is gap
+        level[_f(a) : _f(b)] = -21.0
+    sig = {"music": music, "banter": banter, "gap_score": gap, "applause": applause,
+           "rms_db": level.copy(), "level_db": level}  # fmt: skip
+    signals = SignalSet(signals=sig)
+    tail = tuple(signals[k].astype(float) for k in ("level_db", "music", "applause"))
+    b = Boundary(time_s=134.0, confidence=0.9)
+    start, _ = sg.place(b, sg.gap_mask(signals), signals["rms_db"].astype(float), HOP, 300.0,
+                        SETTINGS, sg.talk_mask(signals), sg.music_mask(signals), tail)  # fmt: skip
+    assert 108.0 <= start.time_s <= 109.0  # right after the applause

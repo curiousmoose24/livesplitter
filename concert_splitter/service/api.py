@@ -7,6 +7,7 @@ Local sources must be inside ``input_dir``, so the API can't be pointed at other
 from __future__ import annotations
 
 import datetime as dt
+import functools
 import logging
 import shutil
 import uuid
@@ -23,10 +24,22 @@ from pydantic import BaseModel, Field
 from concert_splitter import __version__
 from concert_splitter.config import Settings
 from concert_splitter.export import ExportError, check_plan
+from concert_splitter.export.cut import plan_cut
+from concert_splitter.export.layout import (
+    UNKNOWN_ARTIST,
+    Album,
+    as_exported,
+    exported,
+    mbid_for,
+    safe_name,
+    track_groups,
+    track_name,
+)
 from concert_splitter.ingest.detect import VIDEO_EXTENSIONS, detect_kind, is_url
 from concert_splitter.ingest.tools import IngestError, audio_streams, has_video_stream, probe
 from concert_splitter.ingest.youtube import supported_sites
 from concert_splitter.models import (
+    CoverChoice,
     Job,
     JobOverrides,
     JobStatus,
@@ -134,6 +147,9 @@ class JobSummary(BaseModel):
     date: dt.date | None
     n_segments: int
     min_confidence: float | None
+    # the saved cover choice (None: the thumbnail, if any): the list preloads that picture
+    cover: CoverChoice | None = None
+    has_thumbnail: bool = False
     progress: Progress | None = None  # stages and the current step, while the worker runs it
 
     @classmethod
@@ -145,6 +161,8 @@ class JobSummary(BaseModel):
             artist=plan.priors.artist if plan else None,
             date=plan.priors.date if plan else None,
             n_segments=len(plan.segments) if plan else 0,
+            cover=plan.cover if plan else None,
+            has_thumbnail=bool(r.assets and r.assets.source_meta.get("thumbnail")),
             min_confidence=min((b.confidence for b in plan.boundaries), default=None)
             if plan else None,
         )  # fmt: skip
@@ -164,6 +182,70 @@ class JobDetail(JobSummary):
             tracks=r.tracks, album_dir=r.album_dir,
             duration_s=r.assets.duration_s if r.assets else None,
         )  # fmt: skip
+
+
+class PreviewTrack(BaseModel):
+    number: int
+    title: str
+    start_s: float
+    end_s: float
+    file: str  # its file name in the album folder
+    talk: bool  # banter, or a song with talk in it ("Talk in songs")
+    mbid: str | None = None  # MusicBrainz recording ID it is tagged with
+
+
+class Tracklist(BaseModel):
+    """What export would write for a plan: the album's tags and folder, and its tracks."""
+
+    artist: str
+    album: str
+    date: str | None
+    genre: str
+    folder: str  # output_dir/<Artist>/<album folder>
+    ext: str  # ".flac", ".opus" ...
+    tracks: list[PreviewTrack]
+
+
+@functools.lru_cache(maxsize=64)
+def _extension(source: str, mtime_ns: int, duration_s: float, exact: bool, fmt: str,
+               kbps: int | None) -> str:  # fmt: skip
+    """The tracks' file extension (an ffprobe of the source): kept per source and format."""
+    del mtime_ns  # part of the key: a changed source is probed again
+    return plan_cut(Path(source), duration_s, exact, fmt, kbps).ext
+
+
+def tracklist_for(plan: SplitPlan, record: JobRecord, settings: Settings) -> Tracklist:
+    assets = record.assets
+    assert assets is not None
+    try:
+        ext = _extension(str(assets.source_audio), assets.source_audio.stat().st_mtime_ns,
+                         assets.duration_s, settings.exact_lossy_cuts, settings.export_format,
+                         settings.export_bitrate_kbps)  # fmt: skip
+    except (IngestError, OSError):
+        ext = ""  # the source is gone: names without an extension
+    album = Album.from_priors(plan.priors, fallback_title=assets.source_meta.get("title"))
+    merged = as_exported(plan)
+    kept = exported(merged)
+    mbids = mbid_for(merged)
+    groups = track_groups(plan)
+    talky = [any(plan.segments[i].kind == "banter" for i in g) for g in groups]
+    folder = settings.output_dir / safe_name(album.artist, UNKNOWN_ARTIST) / album.folder
+    tracks = [
+        PreviewTrack(
+            number=n,
+            title=s.title,
+            start_s=s.start_s,
+            end_s=s.end_s,
+            file=track_name(n, s.title, len(kept), ext),
+            talk=talky[n - 1],
+            mbid=mbids.get(s.index),
+        )
+        for n, s in enumerate(kept, start=1)
+    ]
+    return Tracklist(
+        artist=album.artist, album=album.title, date=album.date, genre=settings.export_genre,
+        folder=str(folder), ext=ext, tracks=tracks,
+    )  # fmt: skip
 
 
 class Service:
@@ -332,6 +414,14 @@ def create_app(settings: Settings | None = None, service: Service | None = None,
         except Conflict as e:
             raise conflict(e) from e
         return JobDetail.of(record)
+
+    @app.post("/jobs/{job_id}/tracklist")
+    def job_tracklist(job_id: str, plan: SplitPlan) -> Tracklist:
+        """The tracks export would write for ``plan`` (the one being edited, saved or not)."""
+        record = get_record(job_id)
+        if record.assets is None:
+            raise HTTPException(status.HTTP_409_CONFLICT, "the job has not been analyzed yet")
+        return tracklist_for(plan, record, settings)
 
     @app.post("/jobs/{job_id}/export", status_code=status.HTTP_202_ACCEPTED)
     def export_job(job_id: str) -> JobDetail:

@@ -26,6 +26,7 @@ from concert_splitter.models import AudioAssets
 log = logging.getLogger(__name__)
 
 PREVIEW_FILE = "preview.mp3"
+COVER_PREVIEW = "cover-preview"  # cover-preview-<which>.jpg: a cover squared as export does
 PEAKS_FILE = "peaks.json.gz"
 PREVIEW_BITRATE = "48k"  # mono speech/music check, not listening
 PEAKS_PER_S = 20  # zoomed in to ~200 px/s this still looks smooth
@@ -123,9 +124,27 @@ def peaks_gz(assets: AudioAssets, folder: Path) -> bytes:
         return dst.read_bytes()
 
 
+def cover_preview(source: Path, folder: Path, which: str) -> Path:
+    """``source`` squared as export embeds it (bars trimmed, padded), kept in ``folder``
+    and made again only when ``source`` changes (ffmpeg takes a moment)."""
+    from concert_splitter.export.cover import square_cover
+
+    made = folder / f"{COVER_PREVIEW}-{which}.jpg"
+    with _lock_for(made):
+        if not made.is_file() or made.stat().st_mtime_ns < source.stat().st_mtime_ns:
+            tmp = made.with_name(f"{made.name}.part")
+            tmp.write_bytes(square_cover(source).data)
+            tmp.replace(made)
+    return made
+
+
 def prepare(assets: AudioAssets, folder: Path) -> None:
-    """Make both ahead of review (the worker calls this after analysis)."""
+    """Make them ahead of review (the worker calls this after analysis): the waveform, the
+    preview MP3, and the thumbnail as the job list's background shows it."""
     progress.step("Computing the waveform")
     peaks_gz(assets, folder)
     progress.step("Encoding the small MP3 the review player streams")
     preview(assets, folder)
+    thumb = assets.source_meta.get("thumbnail")
+    if thumb and Path(thumb).is_file():
+        cover_preview(Path(thumb), folder, "thumbnail")

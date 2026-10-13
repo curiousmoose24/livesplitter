@@ -6,6 +6,7 @@ Each stage is a function owned by a later task; until implemented they raise
 
 from __future__ import annotations
 
+import gc
 import logging
 from pathlib import Path
 
@@ -18,6 +19,8 @@ from concert_splitter.ingest import ingest
 from concert_splitter.log import stage_timer
 from concert_splitter.models import AudioAssets, Job, Priors, SignalSet, SplitPlan
 from concert_splitter.priors.online import build_priors
+from concert_splitter.signals import banter as banter_stage
+from concert_splitter.signals import events as events_stage
 from concert_splitter.signals.banter import banter_signals
 from concert_splitter.signals.events import sound_event_signals
 from concert_splitter.signals.fingerprint import identify
@@ -63,6 +66,27 @@ def analyze(
         with stage_timer(log, "fingerprint", job_id=job.id):
             plan = identify(plan, assets, settings)
     return plan, assets
+
+
+def release_models() -> bool:
+    """Unload the models kept between jobs (sound events, Whisper) and give the GPU memory
+    they held back. The next job loads them again (a few seconds). False: none loaded."""
+    caches = (events_stage._load, banter_stage._model)
+    if not any(c.cache_info().currsize for c in caches):
+        return False
+    import torch
+
+    cuda = torch.cuda.is_available()
+    before = torch.cuda.memory_reserved() if cuda else 0
+    for c in caches:
+        c.cache_clear()
+    gc.collect()  # the last references: CTranslate2 frees Whisper's memory with its object
+    if cuda:
+        torch.cuda.empty_cache()
+    after = torch.cuda.memory_reserved() if cuda else 0
+    log.info("models unloaded: the queue is empty",
+             extra={"torch_gpu_mb_freed": round((before - after) / 2**20)})  # fmt: skip
+    return True
 
 
 def run(job: Job, settings: Settings | None = None, priors: Priors | None = None) -> SplitPlan:

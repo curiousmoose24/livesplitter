@@ -12,8 +12,8 @@ from tests.synth import ANALYSIS_SR, have_ffmpeg, tone_music, write_wav
 
 needs_ffmpeg = pytest.mark.skipif(not have_ffmpeg(), reason="ffmpeg not installed")
 
-NAMES = {"novelty", "tempo_change", "key_change", "rms_db", "energy_dip", "silence"}
-UNIT = NAMES - {"rms_db"}
+NAMES = {"novelty", "tempo_change", "key_change", "rms_db", "level_db", "energy_dip", "silence"}
+UNIT = NAMES - {"rms_db", "level_db"}  # dBFS, not 0-1
 
 
 def _assets(wav: Path, x: np.ndarray) -> AudioAssets:

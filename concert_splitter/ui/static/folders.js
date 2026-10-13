@@ -88,7 +88,9 @@ function wire() {
 function placeInView(dialog) {
   const frame = window.frameElement;
   if (!frame) return;
-  const visibleTop = Math.max(0, -frame.getBoundingClientRect().top);
+  const pane = frame.closest(".jobs-pane"); // the list's scrolling column, under its header
+  const paneTop = pane ? Math.max(0, pane.getBoundingClientRect().top) : 0;
+  const visibleTop = Math.max(0, paneTop - frame.getBoundingClientRect().top);
   Object.assign(dialog.style, { position: "absolute", top: `${visibleTop + 24}px`, marginTop: "0" });
 }
 

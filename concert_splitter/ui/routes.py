@@ -19,7 +19,6 @@ from pydantic import BaseModel, Field
 
 from concert_splitter.config import Settings
 from concert_splitter.export import COVER_ALBUM, COVER_ALBUM_INFO, COVER_UPLOAD, stored_cover
-from concert_splitter.export.cover import square_cover
 from concert_splitter.ingest.tools import IngestError, probe
 from concert_splitter.models import AudioAssets, Priors
 from concert_splitter.priors import coverart
@@ -190,7 +189,10 @@ def mount(app: FastAPI, store: JobStore, settings: Settings) -> None:
                 "file": stored_cover(job_dir, COVER_UPLOAD)}[which]  # fmt: skip
         if path is None or not path.is_file():
             raise HTTPException(status.HTTP_404_NOT_FOUND, f"no {which} cover")
-        return Response(square_cover(path).data, media_type="image/jpeg", headers=NO_CACHE)
+        # squared once per picture, kept until it changes (media.cover_preview); a file, so
+        # the browser revalidates it by ETag (304) instead of fetching it again
+        made = media.cover_preview(path, job_dir, which)
+        return FileResponse(made, media_type="image/jpeg", headers=NO_CACHE)
 
     @app.post("/ui/errors", status_code=status.HTTP_204_NO_CONTENT, include_in_schema=False)
     def browser_error(report: BrowserError, request: Request) -> None:

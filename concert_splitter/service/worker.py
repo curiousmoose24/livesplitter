@@ -100,6 +100,12 @@ class Worker:
                 self._process(record)
         finally:
             self.current, self._tracker = None, None
+        # nothing more to do: the models give their GPU memory back until the next job
+        if not self.settings.keep_models_loaded and self.store.count_pending() == 0:
+            try:
+                pipeline.release_models()
+            except Exception:
+                log.exception("could not unload the models")
         return True
 
     def progress_of(self, job_id: str) -> progress.Progress | None:

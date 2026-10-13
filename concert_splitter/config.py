@@ -41,6 +41,9 @@ class Settings(BaseSettings):
 
     # Banter
     banter_separate_min_s: float = 45.0
+    # ... or with this much transcribed talk in it, however short ("That sounds so good,
+    # it's ..., live on KEXP"): own banter too. A quick "thank you" stays with its song.
+    banter_separate_talk_s: float = Field(default=5.0, ge=0.0)
 
     # Export
     auto_export_min_confidence: float | None = None
@@ -180,6 +183,9 @@ class Settings(BaseSettings):
     watch_stable_s: float = Field(default=30.0, ge=0)  # unchanged this long = fully written
 
     # Hardware
+    # Keep the sound-event model and Whisper loaded between jobs (faster next job, ~1-1.5 GB
+    # of GPU memory held). Off: unloaded whenever the queue runs empty.
+    keep_models_loaded: bool = False
     device: Device = "auto"
 
     @field_validator(

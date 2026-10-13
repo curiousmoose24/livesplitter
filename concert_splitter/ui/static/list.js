@@ -10,9 +10,11 @@ import { setupSetlistKey } from "./apikey.js";
 import { setupFolder } from "./folders.js";
 import { del, el, get, put, statusText } from "./api.js";
 import { copyText } from "./copy.js";
+import { clock } from "./plan.js";
 import { confidenceLevel } from "./plan.js";
 import { progressView } from "./progress.js";
 import { setupSources } from "./sources.js";
+import { createWave, handleKey } from "./wave.js";
 
 const POLL_MS = 4000;
 const POLL_BUSY_MS = 1500; // while a job runs, so its progress reads as live
@@ -79,6 +81,8 @@ async function deleteJob(job, row) {
     return;
   }
   if (openId === job.id) {
+    clearDock();
+    clearTracklist();
     openId = null; // gone: no "unsaved changes" question
     openRow = null;
     history.replaceState(null, "", location.pathname + location.search);
@@ -145,6 +149,7 @@ function fit(frame, wrap) {
 // The job's cover art, blurred, behind its page: the page says which (its Cover art
 // menu, live) with a "cover" event on the iframe; null: none.
 function setBackdrop(backdrop, src) {
+  src = src ? new URL(src, location.href).href : null; // one spelling: no needless re-fade
   if (backdrop.dataset.src === (src ?? "")) return;
   backdrop.dataset.src = src ?? "";
   backdrop.classList.remove("shown"); // fade out, then in with the new picture
@@ -158,14 +163,45 @@ function setBackdrop(backdrop, src) {
   img.src = src;
 }
 
+// The job's saved cover, as its page will show it first (the same address, so the
+// browser has it already): fetched when the pointer comes onto the job's row, so the
+// background is there the moment the job opens.
+function coverChoice(job) {
+  return job?.cover ?? (job?.has_thumbnail ? "thumbnail" : "none");
+}
+
+function coverUrl(job) {
+  const choice = coverChoice(job);
+  return choice === "none" || !job?.n_segments ? null
+    : `/jobs/${encodeURIComponent(job.id)}/cover/${choice}.jpg?v=0`; // prettier-ignore
+}
+
+const preloaded = new Map(); // url → Image (kept: the browser keeps it decoded)
+const PRELOAD_JOBS = 20; // the first jobs' covers, fetched once the page is idle
+const idle = (fn) => (window.requestIdleCallback ? requestIdleCallback(fn, { timeout: 2000 }) : setTimeout(fn, 300));
+function preloadCover(job) {
+  const url = coverUrl(job);
+  if (!url || preloaded.has(url)) return;
+  const img = new Image();
+  img.decoding = "async";
+  img.src = url;
+  preloaded.set(url, img);
+}
+
 function reviewRow(id) {
   if (openRow?.dataset.id === id) return openRow;
-  const frame = el("iframe", { src: `/review/${encodeURIComponent(id)}?embed`, class: "review-frame",
+  const job = lastJobs.find((j) => j.id === id);
+  const query = new URLSearchParams({ embed: "" });
+  if (coverUrl(job)) query.set("cover", coverChoice(job)); // its glass starts from it at once
+  const frame = el("iframe", { src: `/review/${encodeURIComponent(id)}?${query}`, class: "review-frame",
                                title: "Review this job" }); // prettier-ignore
   const backdrop = el("div", { class: "backdrop", "aria-hidden": "true" });
+  setBackdrop(backdrop, coverUrl(job)); // now, while it slides open (preloaded on hover)
   const wrap = el("div", { class: "review-wrap" }, backdrop, frame);
   frame.addEventListener("load", () => fit(frame, wrap));
   frame.addEventListener("cover", (e) => setBackdrop(backdrop, e.detail));
+  frame.addEventListener("wave-wanted", (e) => mountDock(id, frame, e.detail));
+  frame.addEventListener("plan", (e) => showTracklist(id, e.detail));
   openRow = el("tr", { class: "review-row", "data-id": id }, el("td", { colspan: 7 }, wrap));
   requestAnimationFrame(() => requestAnimationFrame(() => {
     if (!wrap.style.height) wrap.style.height = `${LOADING_PX}px`; // slide open while it loads
@@ -203,6 +239,8 @@ function closeJob() {
   if (openId === null) return true;
   if (openDirty() && !confirm("This job has unsaved changes. Close it and lose them?")) return false;
   const row = openRow;
+  clearDock();
+  clearTracklist();
   openId = null;
   openRow = null;
   history.replaceState(null, "", location.pathname + location.search);
@@ -219,6 +257,183 @@ function toggleJob(id) {
   render(lastJobs);
   document.querySelector(`tr[data-job="${CSS.escape(id)}"]`)?.scrollIntoView({ block: "start", behavior: "smooth" });
   return true;
+}
+
+// --- the tracklist: what the open job's export would write ---------------------------
+
+const TRACKLIST_WAIT_MS = 250; // after the last edit (a typed title: one request, not one per key)
+let tracklistFor = null; // the job it shows
+let tracklistTimer = null;
+let tracklistAsked = 0; // answers that come back late are dropped
+
+function tracklistEmpty(text) {
+  document.getElementById("tracklist").replaceChildren(el("p", { class: "muted small" }, text));
+}
+
+function clearTracklist() {
+  tracklistFor = null;
+  clearTimeout(tracklistTimer);
+  tracklistAsked += 1;
+  tracklistEmpty("Open a job to see the tracks its export will write.");
+}
+
+function showTracklist(id, planJson) {
+  tracklistFor = id;
+  clearTimeout(tracklistTimer);
+  tracklistTimer = setTimeout(async () => {
+    const asked = ++tracklistAsked;
+    let t;
+    try {
+      const res = await fetch(`/jobs/${encodeURIComponent(id)}/tracklist`, {
+        method: "POST", body: planJson, headers: { "Content-Type": "application/json" },
+      }); // prettier-ignore
+      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || res.statusText);
+      t = await res.json();
+    } catch (e) {
+      if (asked === tracklistAsked) tracklistEmpty(`Tracklist unavailable: ${e.message}`);
+      return;
+    }
+    if (asked !== tracklistAsked || tracklistFor !== id) return; // a newer edit, or closed
+    renderTracklist(t, lastJobs.find((j) => j.id === id));
+  }, TRACKLIST_WAIT_MS);
+}
+
+function renderTracklist(t, job) {
+  // the cover as now chosen (unsaved too): what the open row's background shows
+  const live = openRow?.querySelector(".backdrop")?.dataset.src;
+  const cover = live === undefined ? coverUrl(job) : live || null;
+  const meta = (label, value, cls = "") =>
+    value ? [el("dt", {}, label), el("dd", { class: cls, title: value }, value)] : [];
+  const head = el(
+    "div",
+    { class: "tl-album" },
+    cover ? el("img", { class: "tl-cover", src: cover, alt: "" }) : null,
+    el("dl", { class: "tl-meta" },
+       ...meta("Artist", t.artist), ...meta("Album", t.album), ...meta("Date", t.date),
+       ...meta("Genre", t.genre), ...meta("Format", t.ext.replace(".", "").toUpperCase()),
+       ...meta("Folder", t.folder, "tl-folder")), // prettier-ignore
+  );
+  const total = t.tracks.reduce((sum, x) => sum + (x.end_s - x.start_s), 0);
+  const rows = t.tracks.map((x) =>
+    el("tr", { title: x.file },
+       el("td", { class: "num" }, String(x.number)),
+       el("td", { class: "tl-title" }, x.title, x.talk ? el("span", { class: "chip joined" }, "talk") : null,
+          x.mbid ? el("span", { class: "tl-mb", title: `MusicBrainz recording ${x.mbid}` }, "MB") : null),
+       el("td", { class: "num muted" }, clock(x.start_s)),
+       el("td", { class: "num" }, clock(x.end_s - x.start_s))), // prettier-ignore
+  );
+  const table = el(
+    "table",
+    { class: "tl-tracks" },
+    el("thead", {}, el("tr", {}, el("th", { class: "num" }, "#"), el("th", {}, "Title"),
+                       el("th", { class: "num" }, "Start"), el("th", { class: "num" }, "Length"))), // prettier-ignore
+    el("tbody", {}, ...rows),
+    el("tfoot", {}, el("tr", {}, el("td", { colspan: 3, class: "muted" }, `${t.tracks.length} tracks`),
+                       el("td", { class: "num" }, clock(total)))), // prettier-ignore
+  );
+  document.getElementById("tracklist").replaceChildren(head, table);
+}
+
+// --- the dock: the open job's waveform at the bottom of the page --------------------
+
+const DOCK_KEY = "list.dock-height"; // this browser's choice
+const DOCK_MIN_PX = 150;
+const DOCK_MAX = 0.7; // of the window's height
+let dock = null; // { id, wave, editor } of the job in it
+
+function dockEmpty(text) {
+  const body = document.getElementById("dock-body");
+  body.replaceChildren(el("p", { class: "dock-empty muted" }, text));
+}
+
+function clearDock() {
+  if (!dock) return;
+  const { wave, editor } = dock;
+  dock = null;
+  try {
+    editor.detachWave?.(); // its page may be gone already
+  } catch {
+    /* closed */
+  }
+  wave?.destroy();
+  document.getElementById("dock-title").textContent = "Waveform";
+  dockEmpty("Open a job to see and play its waveform here.");
+}
+
+// The open job's page asked for its waveform (it's ready for review).
+async function mountDock(id, frame, detail) {
+  clearDock();
+  const editor = frame.contentWindow?.reviewEditor;
+  if (!editor) return;
+  const mine = { id, wave: null, editor };
+  dock = mine;
+  const job = lastJobs.find((j) => j.id === id);
+  document.getElementById("dock-title").textContent =
+    [job?.artist, job?.date].filter(Boolean).join(" – ") || "Waveform";
+  dockEmpty("Loading the waveform…");
+  try {
+    const wave = await createWave(document.getElementById("dock-body"),
+                                  { jobId: detail.jobId, duration: detail.duration, editor }); // prettier-ignore
+    if (dock !== mine) return wave.destroy(); // closed or switched meanwhile
+    mine.wave = wave;
+    editor.attachWave(wave);
+  } catch (e) {
+    if (dock === mine) dockEmpty(`Waveform unavailable: ${e.message}`);
+  }
+}
+
+// The keyboard drives the docked waveform too (inside the job's row, its page does).
+document.addEventListener("keydown", (e) => {
+  if (!dock?.wave || e.target.closest?.("dialog")) return;
+  // a focused button, link or summary takes Space and Enter itself (Space must not also play)
+  if ((e.key === " " || e.key === "Enter") && e.target.closest?.("button, a, summary")) return;
+  try {
+    handleKey(e, dock.wave, dock.editor);
+  } catch {
+    clearDock(); // its page went away
+  }
+});
+
+function setDockHeight(px) {
+  const h = Math.round(Math.min(Math.max(px, DOCK_MIN_PX), window.innerHeight * DOCK_MAX));
+  document.getElementById("dock").style.height = `${h}px`;
+  return h;
+}
+
+function setupDock() {
+  const grip = document.getElementById("dock-grip");
+  try {
+    const saved = Number(localStorage.getItem(DOCK_KEY));
+    if (saved) setDockHeight(saved);
+  } catch {
+    /* storage blocked: the default height */
+  }
+  const save = (h) => {
+    try {
+      localStorage.setItem(DOCK_KEY, String(h));
+    } catch {
+      /* this page only */
+    }
+  };
+  grip.addEventListener("pointerdown", (e) => {
+    e.preventDefault();
+    grip.setPointerCapture(e.pointerId);
+    document.body.classList.add("resizing");
+    const move = (ev) => setDockHeight(window.innerHeight - ev.clientY);
+    const up = (ev) => {
+      save(setDockHeight(window.innerHeight - ev.clientY));
+      document.body.classList.remove("resizing");
+      grip.removeEventListener("pointermove", move);
+    };
+    grip.addEventListener("pointermove", move);
+    grip.addEventListener("pointerup", up, { once: true });
+  });
+  grip.addEventListener("keydown", (e) => {
+    const step = { ArrowUp: 20, ArrowDown: -20 }[e.key];
+    if (!step) return;
+    e.preventDefault();
+    save(setDockHeight(document.getElementById("dock").getBoundingClientRect().height + step));
+  });
 }
 
 window.addEventListener("hashchange", () => {
@@ -254,6 +469,8 @@ function reconcile(parent, nodes) {
 
 function render(jobs) {
   if (openId !== null && !jobs.some((j) => j.id === openId) && jobs.length) {
+    clearDock();
+    clearTracklist();
     openId = null; // deleted meanwhile
     openRow = null;
   }
@@ -264,7 +481,7 @@ function row(job) {
   const toggle = () => toggleJob(job.id);
   const isOpen = job.id === openId;
   const conf = job.min_confidence;
-  const artist = el("a", { href: `/review/${job.id}`, title: "Open (Ctrl+click: on its own page)" },
+  const artist = el("a", { href: `/review/${job.id}`, class: "artist", title: "Open (Ctrl+click: on its own page)" },
                     job.artist || "—"); // prettier-ignore
   artist.addEventListener("click", (ev) => {
     if (ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.button !== 0) {
@@ -276,6 +493,7 @@ function row(job) {
   return el(
     "tr",
     { class: isOpen ? "clickable open" : "clickable", onclick: toggle, title: job.error || "",
+      onpointerenter: () => preloadCover(job), onfocusin: () => preloadCover(job),
       "data-job": job.id, "aria-expanded": String(isOpen) }, // prettier-ignore
     el("td", { class: "status" }, el("span", { class: "chevron", "aria-hidden": "true" }, "▸"),
        el("span", { class: `chip status-${job.status}` }, statusText(job)), trashButton(job)), // prettier-ignore
@@ -302,6 +520,7 @@ async function refresh() {
       const first = shownJson === null;
       render(jobs);
       shownJson = json;
+      if (first) idle(() => jobs.slice(0, PRELOAD_JOBS).forEach(preloadCover));
       if (first && openId !== null) {
         document.querySelector(`tr[data-job="${CSS.escape(openId)}"]`)?.scrollIntoView({ block: "start" });
       }
@@ -348,6 +567,10 @@ document.getElementById("settings").addEventListener("submit", async (ev) => {
 setupAdd(refresh);
 setupSources();
 setupSetlistKey();
+setupDock();
+document.getElementById("open-settings").addEventListener("click", () =>
+  document.getElementById("settings-dialog").showModal(),
+);
 const folderMessage = (text, error = false) => {
   const m = document.getElementById("folders-message");
   m.className = error ? "message small error" : "message small";

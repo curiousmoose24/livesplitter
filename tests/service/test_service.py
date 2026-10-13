@@ -458,3 +458,38 @@ def test_the_job_log_follows_the_current_job(settings: Settings) -> None:
     finally:
         logger.removeHandler(handler)
         handler.close()
+
+
+def test_models_are_unloaded_when_the_queue_runs_empty(
+    store: JobStore, settings: Settings, fake: FakePipeline, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from concert_splitter import pipeline
+
+    released = []
+    monkeypatch.setattr(pipeline, "release_models", lambda: released.append(store.count_pending()))
+    for name in ("a.flac", "b.flac"):
+        store.add(JobRecord(job=_job(f"/input/{name}")))
+    worker = Worker(store, settings)
+    assert worker.run_once() and released == []  # another job waits: the models stay
+    assert worker.run_once() and released == [0]  # the last one: unloaded
+    assert not worker.run_once() and released == [0]  # nothing ran: nothing to unload
+
+    keep = Worker(store, settings.model_copy(update={"keep_models_loaded": True}))
+    store.add(JobRecord(job=_job("/input/c.flac")))
+    assert keep.run_once() and released == [0]
+
+
+def test_release_models_empties_the_model_caches(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from concert_splitter import pipeline
+    from concert_splitter.signals import events, panns
+
+    monkeypatch.setattr(panns, "ensure_weights", lambda d: d / "w.pth")
+    monkeypatch.setattr(panns, "load_model", lambda w, device: object())
+    events._load.cache_clear()
+    assert pipeline.release_models() is False  # nothing loaded
+    events._load(tmp_path, "cpu")
+    assert events._load.cache_info().currsize == 1
+    assert pipeline.release_models() is True
+    assert events._load.cache_info().currsize == 0
