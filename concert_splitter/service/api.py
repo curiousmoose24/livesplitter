@@ -63,6 +63,7 @@ class JobRequest(BaseModel):
 class NewFolder(BaseModel):
     parent: str
     name: str
+    which: prefs.Which = "output"  # under input_root or output_root
 
 
 class RerunRequest(BaseModel):
@@ -365,30 +366,32 @@ def create_app(settings: Settings | None = None, service: Service | None = None,
         return {"yt_dlp_version": yt_dlp.version.__version__, "sites": supported_sites()}
 
     @app.get("/settings")
-    def get_settings() -> prefs.Prefs:
+    def get_settings() -> prefs.PrefsView:
         return prefs.current(settings)
 
     @app.put("/settings")
-    def put_settings(new: prefs.Prefs) -> prefs.Prefs:
-        """Change the fields sent; the others keep their value."""
+    def put_settings(new: prefs.Prefs) -> prefs.PrefsView:
+        """Change the fields sent; the others keep their value. The setlist.fm key is
+        checked with setlist.fm first (422 if refused) and never sent back."""
         try:
             return prefs.save(settings, new)
-        except prefs.FolderError as e:
+        except prefs.PrefsError as e:
             raise HTTPException(UNPROCESSABLE, str(e)) from e
 
     @app.get("/folders")
-    def get_folders(path: str | None = None) -> prefs.Folders:
-        """The subfolders of ``path`` (default: ``output_root``), for the output picker."""
+    def get_folders(path: str | None = None, which: prefs.Which = "output") -> prefs.Folders:
+        """The subfolders of ``path`` (default: the root), for the input or output picker."""
         try:
-            return prefs.list_folders(settings, path)
+            return prefs.list_folders(settings, path, which)
         except prefs.FolderError as e:
             raise HTTPException(UNPROCESSABLE, str(e)) from e
 
     @app.post("/folders", status_code=status.HTTP_201_CREATED)
     def post_folder(req: NewFolder) -> prefs.Folders:
-        """Create ``req.parent/req.name`` under ``output_root`` and list it."""
+        """Create ``req.parent/req.name`` under the input or output root and list it."""
         try:
-            return prefs.list_folders(settings, prefs.make_folder(settings, req.parent, req.name))
+            made = prefs.make_folder(settings, req.parent, req.name, req.which)
+            return prefs.list_folders(settings, made, req.which)
         except prefs.FolderError as e:
             raise HTTPException(UNPROCESSABLE, str(e)) from e
 

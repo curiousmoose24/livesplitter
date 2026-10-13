@@ -14,7 +14,7 @@ Put this in `docker/`.
    - Install yt-dlp with pip and upgrade it on container start (`CS_UPDATE_YTDLP=true`), because YouTube breaks old versions.
 3. **User:** run as a non-root user mapped to `PUID`/`PGID` through an entrypoint script, using the linuxserver pattern or `gosu`.
 4. **Volumes:**
-   - `/input` — watch folder
+   - `/input` — watch folder (the host folders of both media mounts come from `.env`: `INBOX_DIR`, `MUSIC_DIR`)
    - `/music` — the music library. Albums go to `CS_OUTPUT_DIR` (default `/music/concert-staging`); the UI can pick another folder under `CS_OUTPUT_ROOT=/music` (was a `/output` mount of the staging folder)
    - `/config` — the database, model weights, cache and logs. Put this on the SSD.
    - `/work` — scratch space. Can be tmpfs or the SSD.
@@ -40,8 +40,8 @@ Put this in `docker/`.
        volumes:
          - ./config:/config
          - ./work:/work
-         - /srv/music/concert-inbox:/input
-         - /srv/music:/music  # CS_OUTPUT_ROOT=/music, CS_OUTPUT_DIR=/music/concert-staging
+         - ${INBOX_DIR:-/srv/music/concert-inbox}:/input
+         - ${MUSIC_DIR:-/srv/music}:/music  # CS_INPUT_ROOT=CS_OUTPUT_ROOT=/music, CS_OUTPUT_DIR=/music/concert-staging
        ports:
          - "8765:8765"
        deploy:

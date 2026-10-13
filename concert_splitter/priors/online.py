@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import requests
 from rapidfuzz import fuzz
 
 from concert_splitter import progress
@@ -23,6 +24,7 @@ from concert_splitter.priors.timestamps import compile_patterns, is_nonsong, pri
 log = logging.getLogger(__name__)
 
 SETLISTFM_SEARCH = "https://api.setlist.fm/rest/1.0/search/setlists"
+SETLISTFM_ARTISTS = "https://api.setlist.fm/rest/1.0/search/artists"
 MUSICBRAINZ_RECORDING = "https://musicbrainz.org/ws/2/recording"
 UNKNOWN_SONG = "Unknown"
 
@@ -95,6 +97,23 @@ def _setlist_score(setlist: dict[str, Any], venue: str | None, city: str | None)
         city_name = ((v.get("city") or {}).get("name") or "").casefold()
         score += 0.25 * fuzz.token_set_ratio(city.casefold(), city_name)
     return score
+
+
+def check_key(key: str, get: Any = requests.get) -> bool | None:
+    """Whether setlist.fm accepts ``key``: True, False (refused), None (no clear answer:
+    offline, throttled, down). One small uncached request (the cache ignores keys)."""
+    try:
+        r = get(SETLISTFM_ARTISTS, params={"artistName": "The Beatles", "p": 1},
+                headers={"x-api-key": key, "Accept": "application/json"}, timeout=10)  # fmt: skip
+    except requests.RequestException as e:
+        log.warning("setlist.fm key check failed", extra={"error": type(e).__name__})
+        return None
+    if r.status_code in (401, 403):
+        return False
+    if r.status_code in (200, 404):  # 404: no such artist, but the key got in
+        return True
+    log.warning("setlist.fm key check: no clear answer", extra={"status": r.status_code})
+    return None
 
 
 def search_setlist(

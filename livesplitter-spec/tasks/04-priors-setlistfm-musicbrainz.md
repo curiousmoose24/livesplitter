@@ -9,7 +9,7 @@ Put this in `concert_splitter/priors/online.py`.
 1. **setlist.fm**
    - Client: `fetch_setlist(artist, date, venue=None, city=None) -> list[str] | None`
      - Use the setlist.fm REST API search endpoint.
-     - Send the `x-api-key` header from `settings.setlistfm_api_key`.
+     - Send the `x-api-key` header from `settings.setlistfm_api_key` (from the environment, or saved in the UI: task 11).
      - Send `Accept: application/json`.
    - Flatten the sets, including encores, into one ordered list.
    - Mark tape or intro entries, and skip them by default.

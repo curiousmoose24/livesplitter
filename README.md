@@ -142,20 +142,35 @@ Host requirements: the NVIDIA driver and `nvidia-container-toolkit`
 ```sh
 # media folders first, owned by PUID:PGID (Docker would create them as root)
 install -d -o 1000 -g 1000 /srv/music/concert-inbox /srv/music/concert-staging
-cd ~/docker/livesplitter && cp .env.example .env    # add the setlist.fm API key
+cd ~/docker/livesplitter && cp .env.example .env    # folders and API keys, see below
 docker compose up -d --build
 docker logs concert-splitter | grep '"compute"'   # "device": "cuda", "capability": "sm_61"
 docker exec concert-splitter cs check            # JSON report; exit 1 if the GPU is unusable
 ```
 
+**setlist.fm API key:** shows whose recording carries no setlist are looked up on
+setlist.fm, which needs a free key (https://www.setlist.fm/settings/api). Paste it in the
+job list page's **setlist.fm** panel: it is checked with setlist.fm, saved in
+`config/settings.json` (readable by the service's user only) and used from the next job
+on, no restart. Or put `SETLISTFM_API_KEY=` in `.env`; a key saved in the UI wins over it,
+and removing that one goes back to the `.env` key. The key is never shown again or logged.
+
 - **Volumes:** `/config` holds `jobs.db`, model weights, caches and logs; keep it on the
   SSD. `/work` is scratch: it holds the analysis WAV, YouTube downloads and the review
   previews, so give it a few GB. It can be a tmpfs (`tmpfs: - /work:size=8g`) if RAM
   allows. `/input` is the watch folder. `/music` is the library: albums go to
-  `CS_OUTPUT_DIR` (`/music/concert-staging`) until the **Output folder** button next to
-  **Export** on a job's page picks another folder under `CS_OUTPUT_ROOT` (`/music`). The
-  picker can create folders but can't leave the root or pick the inbox, `/config` or
-  `/work`.
+  `CS_OUTPUT_DIR` (`/music/concert-staging`).
+- **Folders:** in `.env`, `INBOX_DIR` and `MUSIC_DIR` are the server folders mounted at
+  `/input` and `/music` (defaults: `/srv/music/concert-inbox` and
+  `/srv/music`); change them and `docker compose up -d`. Within those mounts,
+  the job list page's **Folders** panel picks the **default input folder** (watched;
+  uploads land there; under `CS_INPUT_ROOT=/music`, or `/input` itself) and the **default
+  output folder** (under `CS_OUTPUT_ROOT=/music`; a job's page has the same picker, next
+  to **Export**). Both apply at once, no restart, and are kept in `config/settings.json`.
+  The pickers can create folders but can't leave their root or pick `/config` or `/work`,
+  and the output folder can't be the input folder or inside it (albums would be split
+  again). A file already in the old input folder finishes there: it moves to that
+  folder's own `.done/` or `.failed/`.
 - **User:** the entrypoint runs the service as `PUID:PGID` (default 1000:1000), so the
   albums it writes are owned by them. It only chowns `/config` and `/work`, never the
   media volumes. `UMASK` defaults to 022.

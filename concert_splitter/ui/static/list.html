@@ -59,6 +59,27 @@
   </section>
 
   <section class="panel">
+    <h2>Folders</h2>
+    <dl class="folders">
+      <dt>Default input folder</dt>
+      <dd>
+        <code id="input-dir">…</code>
+        <button id="choose-input" type="button">Change…</button>
+        <span class="muted small">Watched for new recordings; uploads land here too.</span>
+      </dd>
+      <dt>Default output folder</dt>
+      <dd>
+        <code id="output-dir">…</code>
+        <button id="choose-output" type="button">Change…</button>
+        <span class="muted small">Where exported albums go (a job's page can change it too).</span>
+      </dd>
+    </dl>
+    <p class="muted small">Only folders the container can reach are offered. To reach other folders on the
+      server, set <code>INBOX_DIR</code> and <code>MUSIC_DIR</code> in <code>.env</code> and restart it.</p>
+    <p id="folders-message" class="message small"></p>
+  </section>
+
+  <section class="panel">
     <h2>Auto-export</h2>
     <form id="settings" class="settings-row">
       <label for="threshold">Export without review when every cut is at least</label>
@@ -68,6 +89,43 @@
     </form>
     <p id="settings-message" class="message small"></p>
   </section>
+
+  <section class="panel">
+    <h2>setlist.fm</h2>
+    <p class="muted small">
+      When a recording's title, description and chapters have no setlist, it is looked up on
+      setlist.fm by artist and date. That needs a free API key:
+      <a href="https://www.setlist.fm/settings/api" target="_blank" rel="noopener">get one here</a>.
+    </p>
+    <form id="setlistfm" class="settings-row key-row">
+      <label for="setlistfm-key">API key</label>
+      <input id="setlistfm-key" type="password" autocomplete="off" spellcheck="false"
+             placeholder="paste the key">
+      <button class="primary" type="submit">Save</button>
+      <button id="setlistfm-remove" type="button" hidden>Remove</button>
+    </form>
+    <p id="setlistfm-status" class="muted small"></p>
+    <p id="setlistfm-message" class="message small"></p>
+  </section>
+  <dialog id="folder-picker" class="picker">
+    <form method="dialog" class="picker-body">
+      <h2 id="picker-title">Choose output location</h2>
+      <div class="picker-path">
+        <button id="picker-up" type="button" title="Up one folder">↑</button>
+        <code id="picker-path"></code>
+      </div>
+      <ul id="picker-folders" class="picker-folders"></ul>
+      <div class="settings-row picker-new">
+        <input id="picker-name" placeholder="New folder name" aria-label="New folder name">
+        <button id="picker-create" type="button">Create folder</button>
+      </div>
+      <p id="picker-message" class="message small"></p>
+      <div class="actions picker-actions">
+        <button value="cancel">Cancel</button>
+        <button id="picker-use" class="primary" type="button">Use this folder</button>
+      </div>
+    </form>
+  </dialog>
 </main>
 </body>
 </html>

@@ -1,6 +1,8 @@
 // Job list, the "Add a recording" box and the auto-export setting.
 
 import { setupAdd } from "./add.js";
+import { setupSetlistKey } from "./apikey.js";
+import { setupFolder } from "./folders.js";
 import { el, get, put, statusText } from "./api.js";
 import { confidenceLevel } from "./plan.js";
 import { progressView } from "./progress.js";
@@ -11,8 +13,17 @@ const POLL_BUSY_MS = 1500; // while a job runs, so its progress reads as live
 let anyRunning = false;
 let shownJson = null; // the jobs the table shows: rebuilt only when they change
 
+const SOURCE_CHARS = 5; // the Source column shows this much of the name (all of it on hover)
+
 function sourceName(source) {
   return source.split(/[\\/]/).filter(Boolean).pop() || source;
+}
+
+// "watch?v=abc" → "watch…"; a name that fits is left whole. By characters, not UTF-16
+// units, so an emoji or accented name isn't split in half.
+function shortName(name, max = SOURCE_CHARS) {
+  const chars = [...name];
+  return chars.length > max ? `${chars.slice(0, max).join("")}…` : name;
 }
 
 function rows(job) {
@@ -42,7 +53,7 @@ function row(job) {
       { class: "num" },
       conf === null ? "—" : el("span", { class: `conf ${confidenceLevel(conf)}` }, conf.toFixed(2)),
     ),
-    el("td", { class: "wide source small" }, sourceName(job.source)),
+    el("td", { class: "wide source small", title: job.source }, shortName(sourceName(job.source))),
     el("td", { class: "wide small muted" }, new Date(job.updated_at).toLocaleString()),
   );
 }
@@ -97,5 +108,13 @@ document.getElementById("settings").addEventListener("submit", async (ev) => {
 
 setupAdd(refresh);
 setupSources();
+setupSetlistKey();
+const folderMessage = (text, error = false) => {
+  const m = document.getElementById("folders-message");
+  m.className = error ? "message small error" : "message small";
+  m.textContent = text;
+};
+setupFolder("input", "choose-input", "input-dir", folderMessage);
+setupFolder("output", "choose-output", "output-dir", folderMessage);
 loop();
 loadSettings().catch(() => {});

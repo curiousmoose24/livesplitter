@@ -47,11 +47,14 @@
         <button id="split" type="button" title="Split the segment at the playhead (s)">✂ Split here</button>
         <button id="undo" type="button" title="Undo (Ctrl+Z)">↶ Undo</button>
         <label class="small">Zoom <input id="zoom" type="range" min="0" max="200" step="5" value="0"></label>
+        <label class="small" title="Keep the playhead line in view while it plays (f)">
+          <input id="follow" type="checkbox" checked> Follow playhead</label>
         <span id="time" class="time small"></span>
       </div>
       <div class="keys small muted">
         <kbd>space</kbd> play/pause · <kbd>[</kbd> <kbd>]</kbd> previous/next cut ·
-        <kbd>c</kbd> check the nearest cut · <kbd>s</kbd> split here · drag a region edge to move a cut
+        <kbd>c</kbd> check the nearest cut · <kbd>s</kbd> split here · <kbd>f</kbd> follow the playhead ·
+        drag a region edge to move a cut
       </div>
     </section>
 
@@ -110,7 +113,7 @@
   </section>
   <dialog id="folder-picker" class="picker">
     <form method="dialog" class="picker-body">
-      <h2>Choose output location</h2>
+      <h2 id="picker-title">Choose output location</h2>
       <div class="picker-path">
         <button id="picker-up" type="button" title="Up one folder">↑</button>
         <code id="picker-path"></code>

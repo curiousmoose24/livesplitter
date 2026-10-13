@@ -22,7 +22,9 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="CS_", extra="ignore")
 
     # Paths (defaults match the container volumes from task 12).
-    input_dir: Path = Path("/input")
+    input_dir: Path = Path("/input")  # watched; uploads land here
+    # The UI's "Default input folder" picker browses under this one (default: input_dir).
+    input_root: Path | None = None
     output_dir: Path = Path("/output")
     # The UI's "Choose output location" browses folders under this one (default: output_dir).
     output_root: Path | None = None
@@ -194,7 +196,9 @@ class Settings(BaseSettings):
         return None if isinstance(value, str) and not value.strip() else value
 
     @model_validator(mode="after")
-    def _root_defaults_to_output(self) -> Settings:
+    def _roots_default_to_their_folders(self) -> Settings:
+        if self.input_root is None:
+            self.input_root = self.input_dir
         if self.output_root is None:
             self.output_root = self.output_dir
         return self

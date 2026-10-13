@@ -6,7 +6,7 @@ import RegionsPlugin from "./vendor/wavesurfer-7.12.12/regions.esm.js";
 import { busy, el, get, post, statusText } from "./api.js";
 import { showFiles } from "./files.js";
 import { setupFormat } from "./format.js";
-import { setupOutput } from "./output.js";
+import { setupFolder } from "./folders.js";
 import { progressView } from "./progress.js";
 import {
   MIN_SEGMENT_S,
@@ -37,6 +37,7 @@ const COLORS = {
 };
 const DELETED_COLOR = "rgba(128, 128, 128, 0.18)"; // a deleted track: not exported
 const ALBUM_FIELDS = ["artist", "date", "venue_intro", "venue", "city"];
+const FOLLOW_KEY = "review.follow"; // this browser's choice, kept across pages and reloads
 
 const jobId = decodeURIComponent(location.pathname.split("/").filter(Boolean).pop());
 const $ = (id) => document.getElementById(id);
@@ -150,7 +151,7 @@ async function initWave() {
     barWidth: 2,
     barGap: 1,
     normalize: true,
-    autoCenter: false,
+    ...scrollOptions($("follow").checked),
     plugins: [regions],
   });
   await new Promise((resolve, reject) => {
@@ -282,6 +283,27 @@ $("split").addEventListener("click", split);
 $("undo").addEventListener("click", undo);
 $("zoom").addEventListener("input", (e) => ws?.zoom(Number(e.target.value)));
 
+// Follow: the view scrolls with the playhead, keeping it centred. Off: the view stays
+// where it was put (the line may run off it), handy while dragging cuts.
+const scrollOptions = (follow) => ({ autoScroll: follow, autoCenter: follow });
+
+function setFollow(follow) {
+  $("follow").checked = follow;
+  ws?.setOptions(scrollOptions(follow));
+  try {
+    localStorage.setItem(FOLLOW_KEY, follow ? "1" : "0");
+  } catch {
+    /* storage blocked: the choice lasts for this page only */
+  }
+}
+
+try {
+  $("follow").checked = localStorage.getItem(FOLLOW_KEY) !== "0"; // on unless turned off
+} catch {
+  /* storage blocked: on */
+}
+$("follow").addEventListener("change", (e) => setFollow(e.target.checked));
+
 document.addEventListener("keydown", (e) => {
   if (e.target.closest("input, select, textarea") || $("editor").disabled) return;
   if ((e.ctrlKey || e.metaKey) && e.key === "z") {
@@ -296,6 +318,7 @@ document.addEventListener("keydown", (e) => {
     "]": () => jump(1),
     c: () => checkCut(),
     s: split,
+    f: () => setFollow(!$("follow").checked),
   };
   const action = actions[e.key];
   if (action) {
@@ -461,7 +484,7 @@ async function rerun() {
 $("save").addEventListener("click", save);
 $("export").addEventListener("click", exportJob);
 $("rerun").addEventListener("click", rerun);
-setupOutput(say);
+setupFolder("output", "choose-output", "output-dir", say);
 setupFormat(say);
 
 window.addEventListener("beforeunload", (e) => {

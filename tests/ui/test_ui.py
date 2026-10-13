@@ -40,7 +40,13 @@ def test_plan_editing_js() -> None:
     node = shutil.which("node")
     if node is None:
         pytest.skip("node not installed")
-    names = ("plan.test.mjs", "progress.test.mjs", "files.test.mjs", "sources.test.mjs")
+    names = (
+        "plan.test.mjs",
+        "progress.test.mjs",
+        "files.test.mjs",
+        "sources.test.mjs",
+        "apikey.test.mjs",
+    )
     tests = [str(ROOT / "tests/ui" / name) for name in names]
     proc = subprocess.run([node, "--test", *tests],
                           capture_output=True, text=True, check=False)  # fmt: skip
@@ -63,7 +69,7 @@ def test_pages_and_scripts_are_served(client: TestClient) -> None:
         "list.js",
         "add.js",
         "progress.js",
-        "output.js",
+        "folders.js",
         "api.js",
         "style.css",
         "report.js",
@@ -272,8 +278,10 @@ def test_moving_a_processed_file_keeps_the_ingest_reusable(settings: Settings,
 def test_threshold_setting_is_saved_and_used_by_the_worker(client: TestClient,
                                                            settings: Settings) -> None:  # fmt: skip
     assert client.get("/settings").json() == {
-        "auto_export_min_confidence": None, "output_dir": str(settings.output_dir),
+        "auto_export_min_confidence": None, "input_dir": str(settings.input_dir),
+        "output_dir": str(settings.output_dir),
         "export_format": "original", "export_bitrate_kbps": None,
+        "setlistfm_api_key": {"source": None, "hint": None, "check": None},
     }  # fmt: skip
     r = client.put("/settings", json={"auto_export_min_confidence": 0.85})
     assert r.status_code == 200 and r.json()["auto_export_min_confidence"] == 0.85
@@ -290,6 +298,115 @@ def test_threshold_setting_is_saved_and_used_by_the_worker(client: TestClient,
 
     client.put("/settings", json={"auto_export_min_confidence": None})
     assert client.service.worker.settings.auto_export_min_confidence is None  # type: ignore[attr-defined]
+
+
+# --- the setlist.fm API key -----------------------------------------------------------
+
+KEY = "0123456789abcdef-test-key-ab12"
+
+
+class FakeKeyCheck:
+    """setlist.fm's answer to a key check: True, False (refused) or None (no answer)."""
+
+    def __init__(self) -> None:
+        self.answer: bool | None = True
+        self.asked: list[str] = []
+
+    def __call__(self, key: str) -> bool | None:
+        self.asked.append(key)
+        return self.answer
+
+
+@pytest.fixture
+def key_check(monkeypatch: pytest.MonkeyPatch) -> FakeKeyCheck:
+    check = FakeKeyCheck()
+    monkeypatch.setattr(prefs.online, "check_key", check)
+    return check
+
+
+def test_a_setlistfm_key_saved_in_the_ui_is_used_and_never_shown(
+    client: TestClient,
+    settings: Settings,
+    key_check: FakeKeyCheck,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    with caplog.at_level(logging.INFO):
+        r = client.put("/settings", json={"setlistfm_api_key": f"  {KEY} \n"})
+    assert r.status_code == 200, r.text
+    assert r.json()["setlistfm_api_key"] == {"source": "ui", "hint": "…ab12", "check": "accepted"}
+    assert key_check.asked == [KEY]  # trimmed, then checked with setlist.fm
+    worker = client.service.worker.settings  # type: ignore[attr-defined]
+    assert worker.setlistfm_api_key.get_secret_value() == KEY
+    got = client.get("/settings")
+    assert KEY not in got.text and got.json()["setlistfm_api_key"]["source"] == "ui"
+    assert KEY not in caplog.text and "saved" in caplog.text
+    path = prefs.prefs_path(settings)
+    assert json.loads(path.read_text()) == {"setlistfm_api_key": KEY}
+    assert path.stat().st_mode & 0o077 == 0  # the service's user only
+
+    restarted = Settings(**{k: getattr(settings, k) for k in
+                            ("input_dir", "output_dir", "config_dir", "work_dir")})  # fmt: skip
+    Service(restarted, client.service.store)  # type: ignore[attr-defined]
+    assert restarted.setlistfm_api_key.get_secret_value() == KEY
+
+
+def test_a_refused_setlistfm_key_is_not_saved(client: TestClient, settings: Settings,
+                                              key_check: FakeKeyCheck) -> None:  # fmt: skip
+    key_check.answer = False
+    r = client.put("/settings", json={"setlistfm_api_key": KEY})
+    assert r.status_code == 422 and "refused" in r.text
+    assert not prefs.prefs_path(settings).exists()
+    assert client.service.worker.settings.setlistfm_api_key is None  # type: ignore[attr-defined]
+
+
+def test_a_setlistfm_key_is_saved_when_setlistfm_cant_be_reached(
+    client: TestClient, key_check: FakeKeyCheck
+) -> None:
+    key_check.answer = None
+    r = client.put("/settings", json={"setlistfm_api_key": KEY})
+    assert r.status_code == 200 and r.json()["setlistfm_api_key"]["check"] == "unreachable"
+
+
+def test_removing_the_ui_key_goes_back_to_the_environments(
+    client: TestClient, settings: Settings, key_check: FakeKeyCheck, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("CS_SETLISTFM_API_KEY", "from-the-env-file-zz99")
+    client.put("/settings", json={"setlistfm_api_key": KEY, "export_format": "flac"})
+    r = client.put("/settings", json={"setlistfm_api_key": None})
+    assert r.json()["setlistfm_api_key"] == {"source": "environment", "hint": "…zz99",
+                                             "check": None}  # fmt: skip
+    worker = client.service.worker.settings  # type: ignore[attr-defined]
+    assert worker.setlistfm_api_key.get_secret_value() == "from-the-env-file-zz99"
+    path = prefs.prefs_path(settings)
+    assert json.loads(path.read_text()) == {"export_format": "flac"}  # no key left in it
+    assert path.stat().st_mode & 0o044  # readable again: nothing secret
+    assert key_check.asked == [KEY]  # removing asks setlist.fm nothing
+
+
+def test_the_key_check_reads_setlistfms_answer() -> None:
+    import requests
+
+    from concert_splitter.priors import online
+
+    class Answer:
+        def __init__(self, status: int) -> None:
+            self.status_code = status
+
+    seen = {}
+
+    def get(url, **kw):
+        seen.update(kw)
+        return Answer(status)
+
+    for status, want in [(200, True), (404, True), (401, False), (403, False),
+                         (429, None), (503, None)]:  # fmt: skip
+        assert online.check_key("k", get=get) is want, status
+    assert seen["headers"]["x-api-key"] == "k"
+
+    def offline(url, **kw):
+        raise requests.ConnectionError("no network")
+
+    assert online.check_key("k", get=offline) is None
 
 
 # --- the job's files ------------------------------------------------------------------
@@ -394,6 +511,107 @@ def test_a_saved_output_folder_that_is_gone_is_ignored(settings: Settings) -> No
     gone = settings.output_dir / "gone"
     prefs.prefs_path(settings).write_text(json.dumps({"output_dir": str(gone)}))
     assert prefs.apply_saved(settings).output_dir == settings.output_dir
+
+
+def _library(tmp_path: Path) -> Settings:
+    """The container's layout: /input, and /music holding the staging and another inbox."""
+    tmp_path = tmp_path / "lib"  # (the store fixture has made tmp_path/input already)
+    for d in ("input", "config", "work", "music/staging", "music/inbox2"):
+        (tmp_path / d).mkdir(parents=True)
+    return Settings(input_dir=tmp_path / "input", input_root=tmp_path / "music",
+                    output_dir=tmp_path / "music/staging", output_root=tmp_path / "music",
+                    config_dir=tmp_path / "config", work_dir=tmp_path / "work",
+                    watch_stable_s=0.0)  # fmt: skip
+
+
+def test_choosing_the_input_folder(tmp_path: Path, store: JobStore) -> None:
+    from concert_splitter.service.watch import Watcher
+
+    s = _library(tmp_path)
+    tmp_path = tmp_path / "lib"
+    music = (tmp_path / "music").resolve()
+    listing = prefs.list_folders(s, which="input")
+    assert (listing.root, listing.folders) == (music, ["inbox2", "staging"])
+    saved = prefs.save(s, prefs.Prefs(input_dir=music / "inbox2"))
+    assert saved.input_dir == s.input_dir == music / "inbox2"
+
+    watcher = Watcher(store, s)  # reads input_dir at every scan: no restart
+    write_wav(music / "inbox2" / "show.wav", np.zeros(22050))
+    watcher.scan_once()
+    (record,) = watcher.scan_once()
+    assert record.job.source == str(music / "inbox2" / "show.wav")
+
+    s.input_dir = tmp_path / "input"  # changed again before the job finished
+    moved = move_processed(record, store, s, ok=True)
+    assert moved == music / "inbox2" / ".done" / "show.wav"  # next to where it was dropped
+
+    restarted = Settings(**{k: getattr(s, k) for k in ("config_dir", "work_dir", "input_root",
+                                                       "output_dir", "output_root")},
+                         input_dir=tmp_path / "input")  # fmt: skip
+    assert prefs.apply_saved(restarted).input_dir == music / "inbox2"  # the saved one wins
+
+
+def test_albums_never_land_in_the_input_folder(tmp_path: Path) -> None:
+    s = _library(tmp_path)
+    tmp_path = tmp_path / "lib"
+    music = (tmp_path / "music").resolve()
+    for bad in ({"input_dir": music / "staging"},  # the output folder itself
+                {"input_dir": music},  # the output folder would be inside it
+                {"input_dir": music / "inbox2", "output_dir": music / "inbox2"}):  # fmt: skip
+        with pytest.raises(prefs.FolderError, match="split again"):
+            prefs.save(s, prefs.Prefs(**bad))
+    assert s.input_dir == tmp_path / "input"  # nothing changed
+    prefs.save(s, prefs.Prefs(input_dir=music / "inbox2"))
+    with pytest.raises(prefs.FolderError, match="uses itself"):  # the output picker: not in it
+        prefs.save(s, prefs.Prefs(output_dir=music / "inbox2"))
+    assert "inbox2" not in prefs.list_folders(s).folders  # nor offered
+    with pytest.raises(prefs.FolderError, match="can't be empty"):
+        prefs.save(s, prefs.Prefs(input_dir=None))
+
+
+def test_a_saved_input_folder_that_is_gone_leaves_the_output_folder_be(tmp_path: Path) -> None:
+    s = _library(tmp_path)
+    tmp_path = tmp_path / "lib"
+    music = (tmp_path / "music").resolve()
+    (music / "Live").mkdir()
+    prefs.save(s, prefs.Prefs(input_dir=music / "inbox2", output_dir=music / "Live"))
+    (music / "inbox2").rmdir()
+    restarted = Settings(**{k: getattr(s, k) for k in ("config_dir", "work_dir", "input_root",
+                                                       "output_root")},
+                         input_dir=tmp_path / "input", output_dir=music / "staging")  # fmt: skip
+    prefs.apply_saved(restarted)
+    assert (restarted.input_dir, restarted.output_dir) == (tmp_path / "input", music / "Live")
+
+
+def test_the_folder_api_browses_either_root(client: TestClient, settings: Settings) -> None:
+    (settings.input_dir / "sub").mkdir()
+    r = client.get("/folders", params={"which": "input"})
+    assert r.status_code == 200 and r.json()["root"] == str(settings.input_dir.resolve())
+    assert r.json()["folders"] == ["sub"]
+    r = client.post("/folders", json={"parent": str(settings.input_dir), "name": "new",
+                                      "which": "input"})  # fmt: skip
+    assert r.status_code == 201 and (settings.input_dir / "new").is_dir()
+    assert client.get("/folders", params={"which": "sideways"}).status_code == 422
+    sub = (settings.input_dir / "sub").resolve()  # (settings is the app's own: it changes)
+    r = client.put("/settings", json={"input_dir": str(sub)})
+    assert r.status_code == 200 and r.json()["input_dir"] == str(sub)
+    up = client.post("/jobs/upload", params={"filename": "drop.wav"},
+                     content=_wav_bytes())  # fmt: skip
+    assert up.status_code == 201, up.text
+    assert up.json()["source"] == str(sub / "drop.wav")  # uploads land there too
+
+
+def _wav_bytes() -> bytes:
+    import io
+    import wave
+
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(22050)
+        w.writeframes(b"\0\0" * 22050)
+    return buf.getvalue()
 
 
 def test_export_format_setting(client: TestClient, settings: Settings) -> None:

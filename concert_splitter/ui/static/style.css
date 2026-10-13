@@ -118,6 +118,7 @@ fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
 
 .message { min-height: 1.4em; margin: 8px 0 0; }
 .message.error { color: var(--low); }
+.message { overflow-wrap: anywhere; } /* long folder paths, on a phone */
 
 /* --- job list --- */
 
@@ -162,6 +163,8 @@ table.jobs tr.clickable:hover { background: var(--chip); }
 .uploads .name { flex: 1 1 200px; overflow-wrap: anywhere; }
 .uploads progress { width: 140px; }
 .uploads .error { color: var(--low); flex-basis: 100%; }
+input.invalid { border-color: var(--low); outline-color: var(--low); }
+input.invalid::placeholder { color: var(--low); opacity: 1; }
 
 /* --- progress of a running job --- */
 
@@ -178,6 +181,7 @@ table.jobs tr:has(+ tr.progress-row) td { border-bottom: 0; }
 
 .settings-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .settings-row input { width: 7em; }
+.key-row input { width: min(24em, 100%); font-family: ui-monospace, monospace; }
 
 /* --- review --- */
 
@@ -253,7 +257,12 @@ ol.segments { list-style: none; margin: 0; padding: 0; }
   .transport .time { margin-left: 0; width: 100%; }
 }
 
-/* --- output folder picker --- */
+/* --- folder settings and picker --- */
+.folders { display: grid; grid-template-columns: max-content 1fr; gap: 8px 16px; margin: 0; align-items: center; }
+.folders dt { font-weight: 600; }
+.folders dd { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.folders code { overflow-wrap: anywhere; }
+@media (max-width: 640px) { .folders { grid-template-columns: 1fr; } .folders dt { margin-top: 6px; } }
 
 #output-dir { overflow-wrap: anywhere; }
 dialog.picker {

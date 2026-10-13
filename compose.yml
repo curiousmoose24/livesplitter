@@ -16,6 +16,7 @@ services:
       - CS_UPDATE_YTDLP=true        # upgrade yt-dlp at every start
       - CS_SETLISTFM_API_KEY=${SETLISTFM_API_KEY:-}
       - CS_MUSICBRAINZ_USER_AGENT=concert-splitter/0.1 ( you@example.com )
+      - CS_INPUT_ROOT=/music        # the UI's "Default input folder" may also be under /music
       - CS_OUTPUT_ROOT=/music
       - CS_OUTPUT_DIR=/music/concert-staging  # until another folder is chosen in the UI
       - CS_FINGERPRINT_ENABLED=false  # task 14c: AcoustID votes on titles, see the README
@@ -23,8 +24,9 @@ services:
     volumes:
       - ./config:/config            # SSD: jobs.db, model weights, caches, logs
       - ./work:/work                # SSD scratch (or tmpfs, see the README)
-      - /srv/music/concert-inbox:/input
-      - /srv/music:/music  # output: the UI's picker browses this, see the README
+      # host folders: set INBOX_DIR and MUSIC_DIR in .env (defaults below), then restart
+      - ${INBOX_DIR:-/srv/music/concert-inbox}:/input  # the default watch folder
+      - ${MUSIC_DIR:-/srv/music}:/music  # the library: the UI's pickers browse it
     ports:
       - "8766:8765"                 # no auth: LAN/tailnet only (UFW), see the README
     labels:

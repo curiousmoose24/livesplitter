@@ -108,11 +108,26 @@ export function setupAdd(onAdded) {
     addFiles([...picker.files]);
     picker.value = "";
   });
+  const input = document.getElementById("url");
+  const hint = input.placeholder;
+  // Nothing typed: said in the field itself (pressing Enter again adds no error rows).
+  function markEmpty(empty) {
+    input.classList.toggle("invalid", empty);
+    input.placeholder = empty ? "Can't be empty" : hint;
+    if (empty) input.setAttribute("aria-invalid", "true");
+    else input.removeAttribute("aria-invalid");
+  }
+  input.addEventListener("input", () => markEmpty(false));
   document.getElementById("link").addEventListener("submit", (ev) => {
     ev.preventDefault();
-    const input = document.getElementById("url");
+    if (!input.value.trim()) {
+      input.value = "";
+      markEmpty(true);
+      input.focus();
+      return;
+    }
     const links = linksIn(input.value);
-    if (!links.length) return item(input.value || "(empty)").fail("not an http(s) link");
+    if (!links.length) return item(input.value).fail("not an http(s) link");
     input.value = "";
     addLinks(links);
   });

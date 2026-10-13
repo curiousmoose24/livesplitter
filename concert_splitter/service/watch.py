@@ -1,6 +1,7 @@
 """Watch folder: media files dropped into ``input_dir`` become jobs once fully written.
 
-Plain polling (inotify misses changes on SMB/NFS shares). A file becomes a job after its
+Plain polling (inotify misses changes on SMB/NFS shares). ``input_dir`` is read at every
+scan: the UI's "Default input folder" takes effect at once. A file becomes a job after its
 size and mtime have not changed for ``watch_stable_s``. Finished files move to
 ``input_dir/.done/`` or ``input_dir/.failed/``.
 """
@@ -138,7 +139,9 @@ def move_processed(record: JobRecord, store: JobStore, settings: Settings, ok: b
     src = Path(record.watch_path)
     if not src.exists():
         return None
-    folder = settings.input_dir / (DONE_DIR if ok else FAILED_DIR)
+    # next to where it was dropped: the input folder may have been changed since
+    inbox = src.parent.parent if src.parent.name in (DONE_DIR, FAILED_DIR) else src.parent
+    folder = inbox / (DONE_DIR if ok else FAILED_DIR)
     if src.parent.resolve() == folder.resolve():
         return None  # a re-run of a job that was already moved here
     folder.mkdir(parents=True, exist_ok=True)
