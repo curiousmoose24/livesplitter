@@ -52,9 +52,10 @@ def track_width(total: int) -> int:
     return max(2, len(str(total)))
 
 
-def track_name(segment: Segment, total: int, ext: str) -> str:
-    number = str(segment.index + 1).zfill(track_width(total))
-    title = safe_name(segment.title)
+def track_name(number: int, title: str, total: int, ext: str) -> str:
+    """``NN - Title.ext``: ``number`` among the ``total`` tracks exported."""
+    title = safe_name(title)
+    number = str(number).zfill(track_width(total))
     stem = f"{number} - {title}".encode()[:MAX_NAME_BYTES].decode("utf-8", "ignore").rstrip()
     return f"{stem}{ext}"
 
@@ -85,15 +86,30 @@ def cue_sheet(plan: SplitPlan, album: Album, source_name: str, genre: str) -> st
         f"TITLE {_q(album.title)}",
         f"FILE {_q(source_name)} {kind}",
     ]
-    width = track_width(len(plan.segments))
+    kept = exported(plan)
+    width = track_width(len(kept))
+    skipped_from: float | None = None  # a deleted stretch before the next track
+    number = 0
     for s in plan.segments:
+        if s.skip:
+            skipped_from = s.start_s if skipped_from is None else skipped_from
+            continue
+        number += 1
         lines += [
-            f"  TRACK {str(s.index + 1).zfill(width)} AUDIO",
+            f"  TRACK {str(number).zfill(width)} AUDIO",
             f"    TITLE {_q(s.title)}",
             f"    PERFORMER {_q(album.artist)}",
-            f"    INDEX 01 {cue_time(s.start_s)}",
         ]
+        if skipped_from is not None:  # a pregap: players skip it, cs resplit restores it
+            lines.append(f"    INDEX 00 {cue_time(skipped_from)}")
+            skipped_from = None
+        lines.append(f"    INDEX 01 {cue_time(s.start_s)}")
     return "\n".join(lines) + "\n"
+
+
+def exported(plan: SplitPlan) -> list[Segment]:
+    """The segments that become tracks: all but the ones deleted in review."""
+    return [s for s in plan.segments if not s.skip]
 
 
 def mbid_for(plan: SplitPlan) -> dict[int, str]:

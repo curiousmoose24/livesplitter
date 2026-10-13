@@ -81,6 +81,7 @@ button {
 
 button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
 button:disabled { opacity: 0.5; cursor: default; }
+button.danger { color: var(--low); }
 
 input, select {
   background: var(--panel);
@@ -215,6 +216,9 @@ ol.segments { list-style: none; margin: 0; padding: 0; }
   padding: 6px 4px;
 }
 .segment.current { background: var(--chip); border-radius: 6px; }
+.segment.deleted .title-cell input, .segment.deleted .kind { opacity: 0.55; text-decoration: line-through; }
+.segment.deleted .bar { opacity: 0.3; }
+.chip.deleted { color: var(--low); background: var(--low-bg); }
 .segment .bar { width: 12px; height: 28px; border-radius: 3px; }
 .bar.high { background: var(--high); }
 .bar.mid { background: var(--mid); }

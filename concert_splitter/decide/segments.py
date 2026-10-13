@@ -42,6 +42,7 @@ log = logging.getLogger(__name__)
 GAP_THRESHOLD = 0.5
 GAP_BRIDGE_S = 1.0  # dips in gap_score shorter than this don't split a gap
 EDGE_TAIL_MAX_S = 60.0  # longer music-less intros/outros become their own banter segment
+INTRO_MIN_TALK_S = 5.0  # ... and so does a spoken intro with this much talk ("You're listening to")
 MUSIC_THRESHOLD = 0.5
 MUSIC_SMOOTH_S = 3.0
 MUSIC_SUSTAIN_S = 10.0  # music "starts" where the next 10 s are mostly music
@@ -50,9 +51,11 @@ UNLABELED_FACTOR = 0.5  # confidence multiplier for "Track NN" songs
 BANTER_TITLE_FACTOR = 0.75  # ... for songs titled from banter
 HINT_MISMATCH_FACTOR = 0.6  # ... for a cut before a song announced as another entry
 TALK_BRIDGE_S = 2.0  # pauses shorter than this don't end a run of talk (no cut inside)
+LONG_TALK_BRIDGE_S = 5.0  # nor an interviewer's pause the talk of long_talk()
 HINT_INTO_SONG_S = 5.0  # a hint's song: the one playing this long after the music starts
 MIN_SPACING_S = 0.5  # cuts closer than this collapse into one
 BANTER_TITLE = "Banter"
+INTRO_TITLE = "Intro"  # banter before the first song
 
 Kind = Literal["song", "banter"]
 
@@ -81,6 +84,9 @@ def build_plan(
     hop = signals.frame_hop_s
     gaps = gap_mask(signals)
     talk = talk_mask(signals)
+    if gaps is not None:  # an interview is one gap, however its sentences pause
+        for lo, hi in long_talk(signals, settings.banter_separate_min_s):
+            gaps[lo:hi] = True
     rms = signals["rms_db"].astype(np.float64) if "rms_db" in signals else None
 
     edges: list[Edge] = []
@@ -92,7 +98,7 @@ def build_plan(
 
     music = music_mask(signals)
     if music is not None:
-        edges, kinds = _trim_ends(edges, kinds, music, signals, rms, duration_s, settings)
+        edges, kinds = _trim_ends(edges, kinds, music, signals, rms, duration_s, settings, talk)
     edges, kinds, merged = _merge_short(edges, kinds, duration_s, settings.min_song_s)
 
     bounds = [0.0, *(e.time_s for e in edges), duration_s]
@@ -139,17 +145,34 @@ def gap_mask(signals: SignalSet) -> np.ndarray | None:
     """Frames inside an applause/banter gap, with dips shorter than 1 s bridged."""
     if "gap_score" not in signals or signals.n_frames == 0:
         return None
-    return _bridge(signals["gap_score"] > GAP_THRESHOLD, GAP_BRIDGE_S, signals.frame_hop_s)
+    return bridge(signals["gap_score"] > GAP_THRESHOLD, GAP_BRIDGE_S, signals.frame_hop_s)
 
 
 def talk_mask(signals: SignalSet) -> np.ndarray | None:
     """Runs of transcribed talk (task 13), pauses under 2 s bridged: no cut goes inside."""
     if "banter" not in signals or signals.n_frames == 0:
         return None
-    return _bridge(signals["banter"] > 0.5, TALK_BRIDGE_S, signals.frame_hop_s)
+    return bridge(signals["banter"] > 0.5, TALK_BRIDGE_S, signals.frame_hop_s)
 
 
-def _bridge(mask: np.ndarray, bridge_s: float, hop: float) -> np.ndarray:
+def long_talk(signals: SignalSet, min_s: float) -> list[tuple[int, int]]:
+    """Frames ``[lo, hi)`` of transcribed talk without music, at least ``min_s`` long:
+    an interview or long banter. No song is in there (see ``decide.talk``)."""
+    talk = talk_mask(signals)
+    if talk is None:
+        return []
+    hop = signals.frame_hop_s
+    music = music_mask(signals)
+    mask = bridge(talk if music is None else talk & ~music, LONG_TALK_BRIDGE_S, hop)
+    edges = np.flatnonzero(np.diff(np.concatenate([[0], mask.astype(np.int8), [0]])))
+    return [
+        (int(lo), int(hi))
+        for lo, hi in zip(edges[::2], edges[1::2], strict=True)
+        if (hi - lo) * hop >= min_s
+    ]
+
+
+def bridge(mask: np.ndarray, bridge_s: float, hop: float) -> np.ndarray:
     """``mask`` with its gaps shorter than ``bridge_s`` filled."""
     bridge = max(1, round(bridge_s / hop))
     closed = binary_closing(np.pad(mask, bridge), structure=np.ones(bridge + 1, dtype=bool))
@@ -329,8 +352,14 @@ def _trim_ends(
     rms: np.ndarray | None,
     duration_s: float,
     settings: Settings,
+    talk: np.ndarray | None = None,
 ) -> tuple[list[Edge], list[Kind]]:
-    """Pre-show / post-show without music: own banter segment if > 60 s, else merged."""
+    """Pre-show / post-show without music: own banter segment if > 60 s, else merged.
+
+    A spoken intro is its own segment however short (an announcer: "You're listening to
+    KEXP ..."): ``INTRO_MIN_TALK_S`` of transcribed talk before the music. Less (a count-in
+    alone, applause, tuning) stays with the first song.
+    """
     hop = signals.frame_hop_s
     span = music_span(music, hop)
     if span is None:
@@ -346,16 +375,23 @@ def _trim_ends(
         after = float(np.mean(prob[i : i + k])) if i < len(prob) else 0.0
         return float(np.clip(abs(after - before), 0.0, 1.0))
 
+    def spoken(a: float, b: float) -> bool:
+        if talk is None:
+            return False
+        return float(talk[round(a / hop) : round(b / hop)].sum()) * hop >= INTRO_MIN_TALK_S
+
     # intro: segment 0 is [0, first cut)
     first = edges[0].time_s if edges else duration_s
     if start >= first:  # no music before the first cut at all
-        if first > EDGE_TAIL_MAX_S:
+        if first > EDGE_TAIL_MAX_S or spoken(0.0, first):
             kinds[0] = "banter"
         elif edges:
             edges, kinds = edges[1:], kinds[1:]
-    elif start > EDGE_TAIL_MAX_S:
-        t = round(snap(rms, max(0.0, start - w), start, start, hop), 3)
-        edges, kinds = [Edge(t, contrast(t), ["music starts"]), *edges], ["banter", *kinds]
+    elif start > EDGE_TAIL_MAX_S or spoken(0.0, start):
+        lo, hi = clear_of_talk(talk, max(0.0, start - w), start, hop, after=True)
+        t = round(snap(rms, lo, min(hi, first - hop), start, hop), 3)
+        why = "music starts" if start > EDGE_TAIL_MAX_S else "music starts after a spoken intro"
+        edges, kinds = [Edge(t, contrast(t), [why]), *edges], ["banter", *kinds]
 
     # outro: the last segment is [last cut, duration)
     last = edges[-1].time_s if edges else 0.0
@@ -439,7 +475,8 @@ def _segments(
     plans: list[tuple[str, float, list[str]]] = []  # title, confidence factor, reasons
     for i, kind in enumerate(kinds):
         if kind == "banter":
-            plans.append((BANTER_TITLE, 1.0, []))
+            title = INTRO_TITLE if i == 0 and "song" in kinds else BANTER_TITLE
+            plans.append((title, 1.0, []))
             continue
         n_song += 1
         entry = next(titles, None)

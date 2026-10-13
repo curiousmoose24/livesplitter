@@ -50,6 +50,14 @@ and the phrase lists `CS_BANTER_CUE_BEFORE` / `CS_BANTER_CUE_AFTER` (JSON) for o
 languages. The model downloads to `config_dir/models/whisper` on first use; without
 network or faster-whisper the stage is skipped.
 
+Talk of at least `CS_BANTER_SEPARATE_MIN_S` (45 s) with no music under it is no part of a
+song: an interview in a radio session, a long story between songs. The setlist is aligned
+over the music without it, so it ends up between two songs, whole. With
+`CS_GAP_POLICY=separate_if_long` (as in `compose.yml`) it becomes its own track titled
+"Banter"; with `to_previous` (the default) it stays at the end of the song before it.
+A recording that opens with talk (an announcer's "You're listening to …", at least 5 s
+of it before the music) gets that as its own track, "Intro", under either policy.
+
 ### Fingerprint votes (optional, off by default)
 
 With `CS_FINGERPRINT_ENABLED=true`, a 25 s clip from the middle of each song is looked up
@@ -98,6 +106,8 @@ On the review page:
   play 5 s either side of the nearest cut, <kbd>s</kbd> split at the playhead,
   <kbd>Ctrl+Z</kbd> undo;
 - edit titles, song/banter, and artist/date/venue/city; hover a cut for its reasons;
+- **Delete** a track to leave it out of the export (an interview, a false start). The
+  tracks after it are renumbered, and **Restore** brings it back;
 - see the imported file and the exported tracks with their type, bitrate, sample rate,
   bit depth, channels, length and size (**Files**);
 - **Save**, **Export** (a re-export replaces the job's album), or **Re-run with these

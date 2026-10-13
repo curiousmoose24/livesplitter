@@ -133,6 +133,22 @@ def test_plan_from_our_cue_sheet_round_trips() -> None:
                                  venue="The Fillmore", city="San Francisco")  # fmt: skip
 
 
+def test_a_deleted_track_comes_back_deleted_from_the_cue() -> None:
+    from tests.export.test_export import PRIORS, plan_for
+
+    plan = plan_for(30.0, [7.32, 19.08], ["Opener", "Talk", "Closer"])
+    segs = [s.model_copy(update={"skip": s.index == 1}) for s in plan.segments]
+    cue = layout.cue_sheet(plan.model_copy(update={"segments": segs}),
+                           layout.Album.from_priors(PRIORS), "show.flac", "Live")  # fmt: skip
+    back = plan_from_cue(cue, 30.0)
+    got = [(s.title, s.skip, s.start_s, s.end_s) for s in back.segments]
+    want = [("Opener", False), ("Banter", True), ("Closer", False)]
+    assert [(t, k) for t, k, _, _ in got] == want
+    starts = [a for _, _, a, _ in got]
+    assert starts == pytest.approx([0.0, 7.32, 19.08], abs=1 / 75)
+    assert [s.index for s in back.segments] == [0, 1, 2]
+
+
 @pytest.mark.parametrize(
     ("rem", "title", "venue", "city"),
     [
@@ -166,3 +182,13 @@ def test_resplit_uses_the_decoded_length_the_plan_was_made_on(env: Settings) -> 
     JobStore.for_config(env.config_dir).add(JobRecord(job=job, assets=assets))
     assert _find_source(job.id, None, None, env).duration_s == 123.456
     assert _find_source(None, None, src, env).duration_s != 123.456  # --source: probed
+
+
+def test_an_intro_comes_back_as_banter_from_the_cue() -> None:
+    cue = (
+        'PERFORMER "The Band"\nTITLE "Live on KEXP"\nFILE "show.webm" WAVE\n'
+        '  TRACK 01 AUDIO\n    TITLE "Intro"\n    INDEX 01 00:00:00\n'
+        '  TRACK 02 AUDIO\n    TITLE "Song"\n    INDEX 01 00:15:00\n'
+    )
+    back = plan_from_cue(cue, 30.0)
+    assert [(s.kind, s.title) for s in back.segments] == [("banter", "Intro"), ("song", "Song")]

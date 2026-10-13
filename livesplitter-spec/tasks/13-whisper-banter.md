@@ -81,3 +81,24 @@ Put this in `concert_splitter/signals/banter.py`.
 - **In the image:** the GPU was passed through, with `PUID` 1001 and an empty `/config/models/whisper`.
   - Whisper `small` downloaded there as 1001:1001 and ran on CUDA at `int8_float32`.
   - The TTS fixture show exported as `01 - Track 01.flac` and `02 - Blue Lights.flac`.
+
+**Addendum — long talk (radio sessions, interviews):** a run of transcribed talk with no
+music under it, at least `banter_separate_min_s` long (pauses < 5 s joined), is no part of
+any song (`segments.long_talk`).
+- Without studio lengths, alignment assumes similar song lengths. The cut evidence is high all through the talk, so the cut landed wherever it best evened the lengths out. On a KEXP session that was 21 s into an 11-minute interview; the rest of the interview went into the next song.
+- **Alignment** (`decide/talk.align_around_talk`):
+  - Each block is cut out of the signals except a 5 s stub at either edge, which keeps it a visible gap.
+  - Known starts are moved with the excision, and the setlist is aligned over the music.
+  - A cut that lands in a block's stubs maps back to the block's middle.
+- **Task 08:** each block is one gap, however long its sentences pause (`gap_mask` alone split the interview at every 1 s dip). The gap policy then applies as usual: `separate_if_long` makes it a banter segment, and `to_previous` keeps it at the end of the song before it.
+- **Measured on the KEXP session:** 4 songs, no MusicBrainz lengths.
+  - Before: cuts at 508.9 / 1011.5 / 1406.8 s.
+  - After: 230.1 / 488.1–1155.0 (banter) / 1347.5–1406.8 (banter), which matches the transcript.
+  - Tiny Desk (no long talk): unchanged.
+- `compose.yml` uses `separate_if_long`.
+
+**Addendum — spoken intros:** a recording that opens with at least 5 s of transcribed talk before the music ("You're listening to KEXP… I'm Cheryl Waters…") gets that opening as its own banter segment titled "Intro", however short.
+- The cut snaps where the music starts, and never inside the talk.
+- Less talk than that (a count-in alone, applause, tuning) stays with the first song, as before. Openings over 60 s without music were already their own segment.
+- `cs resplit` reads "Intro" back as banter.
+- On the KEXP session: Intro 0–15.7 s (last word at 15.1 s), then Dylan Thomas. Tiny Desk (no intro) is unchanged.

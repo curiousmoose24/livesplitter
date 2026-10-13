@@ -66,3 +66,10 @@ This output may go into a beets-managed library. beets tends to re-match live tr
 - **Cue sheet:** `FILE` names the original recording. `INDEX` is `mm:ss:ff` at 75 frames/s, rounded half up.
 - **Atomic writes:** the album is written to a hidden `.cs-export-*` folder in the artist folder (same filesystem), then renamed into place. `overwrite` swaps the folders and deletes the old one afterwards. The plan is validated (contiguous, from 0 to the audio's end) before anything is written.
 - **Speed (2-hour show, 20 tracks):** FLAC ~9 s, MP3 stream copy ~1 s.
+
+**Addendum — deleted tracks (`Segment.skip`):**
+- Every segment is still cut, in one pass, so the kept tracks are exactly what a full export gives. The deleted ones are written under hidden names and removed before the album moves into place.
+- The kept tracks are numbered 1…N in file names, `tracknumber` and `tracktotal`. `plan.json` keeps the deleted segments.
+- **Cue sheet:** only the kept tracks are listed. A deleted stretch becomes the next track's `INDEX 00` pregap, which players skip. `cs resplit` reads a pregap back as a deleted banter segment.
+  - A deleted last track has no next track to carry its pregap, so a re-split from the cue gives it back to the track before it. A re-split from `plan.json` keeps it.
+- A plan with every track deleted is refused.

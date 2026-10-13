@@ -12,7 +12,7 @@ services:
       - PGID=1000
       - TZ=UTC
       - CS_DEVICE=auto              # cuda when the GPU is passed through, else cpu
-      - CS_GAP_POLICY=to_previous
+      - CS_GAP_POLICY=separate_if_long  # talk of 45 s or more becomes its own Banter track
       - CS_UPDATE_YTDLP=true        # upgrade yt-dlp at every start
       - CS_SETLISTFM_API_KEY=${SETLISTFM_API_KEY:-}
       - CS_MUSICBRAINZ_USER_AGENT=concert-splitter/0.1 ( you@example.com )

@@ -448,9 +448,8 @@ def test_safe_names() -> None:
 
 
 def test_track_numbers_pad_to_the_total() -> None:
-    seg = Segment(index=4, start_s=0, end_s=1, title="X", confidence=1)
-    assert layout.track_name(seg, 9, ".flac") == "05 - X.flac"
-    assert layout.track_name(seg, 120, ".flac") == "005 - X.flac"
+    assert layout.track_name(5, "X", 9, ".flac") == "05 - X.flac"
+    assert layout.track_name(5, "X", 120, ".flac") == "005 - X.flac"
 
 
 def test_mbids_follow_the_setlist_and_survive_title_edits() -> None:
@@ -477,3 +476,51 @@ def test_album_title_keeps_the_intro(
                     venue_intro=intro)  # fmt: skip
     got = layout.Album.from_priors(priors, fallback_title="Some Video")
     assert (got.title, got.folder) == (album, folder)
+
+
+# --- deleted tracks -------------------------------------------------------------------
+
+
+def _deleted(plan: SplitPlan, *indexes: int) -> SplitPlan:
+    segs = [s.model_copy(update={"skip": s.index in indexes}) for s in plan.segments]
+    return plan.model_copy(update={"segments": segs})
+
+
+@pytest.mark.parametrize(("name", "encode"), [("show.flac", ["-c:a", "flac"]), LOSSY[0][:2]])
+def test_a_deleted_track_is_left_out_and_the_rest_renumbered(
+    tmp_path: Path, name: str, encode: list[str]
+) -> None:
+    src = source(tmp_path, name, *encode, rate=48000)
+    a = assets_for(src)
+    full = ex.export(plan_for(a.duration_s, CUTS, TITLES), a, settings(tmp_path / "full"))
+    plan = _deleted(plan_for(a.duration_s, CUTS, TITLES), 1)
+    tracks = ex.export(plan, a, settings(tmp_path))
+    ext = full[0].suffix
+    assert [t.name for t in tracks] == [f"01 - Opener{ext}", f"02 - Closer_ _Finale_{ext}"]
+    assert sorted(p.name for p in tracks[0].parent.iterdir() if p.suffix == ext) == [
+        t.name for t in tracks
+    ]  # no leftover of the deleted one, hidden or not
+    assert [_tags_of(t)["track"] for t in tracks] == ["1/2", "2/2"]
+    # the kept tracks are the same audio as in the full export
+    assert decode(tracks[0]) == decode(full[0]) and decode(tracks[1]) == decode(full[2])
+
+
+def test_the_cue_sheet_skips_a_deleted_track_with_a_pregap() -> None:
+    plan = _deleted(plan_for(30.0, CUTS, TITLES), 1)
+    cue = layout.cue_sheet(plan, layout.Album.from_priors(PRIORS), "show.flac", "Live")
+    assert "Second Song" not in cue
+    assert "TRACK 02 AUDIO" in cue and "TRACK 03" not in cue
+    lines = [x.strip() for x in cue.splitlines() if "INDEX" in x]
+    assert lines == ["INDEX 01 00:00:00", f"INDEX 00 {layout.cue_time(7.3)}",
+                     f"INDEX 01 {layout.cue_time(19.1)}"]  # fmt: skip
+
+
+def test_every_track_deleted_is_refused(tmp_path: Path) -> None:
+    src = source(tmp_path, "show.flac", "-c:a", "flac")
+    a = assets_for(src)
+    plan = _deleted(plan_for(a.duration_s, CUTS, TITLES), 0, 1, 2)
+    with pytest.raises(ex.ExportError, match="every track is deleted"):
+        ex.export(plan, a, settings(tmp_path))
+    assert not (tmp_path / "library" / "The Band").exists() or not any(
+        p for p in (tmp_path / "library" / "The Band").iterdir() if not p.name.startswith(".")
+    )

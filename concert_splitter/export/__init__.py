@@ -27,6 +27,7 @@ from concert_splitter.export.layout import (
     UNKNOWN_ARTIST,
     Album,
     cue_sheet,
+    exported,
     mbid_for,
     safe_name,
     track_name,
@@ -123,6 +124,8 @@ def check_plan(plan: SplitPlan, duration_s: float) -> None:
             raise ExportError(f"segments {a.index} and {b.index} are not contiguous")
     if abs(segs[-1].end_s - duration_s) > END_TOLERANCE_S:
         raise ExportError(f"the plan ends at {segs[-1].end_s}, the audio at {duration_s:.3f}")
+    if all(s.skip for s in segs):
+        raise ExportError("every track is deleted: nothing to export")
 
 
 def _write_album(
@@ -134,28 +137,39 @@ def _write_album(
     folder: Path,
 ) -> tuple[list[str], CutPlan]:
     segs = plan.segments
-    names = [track_name(s, len(segs), cut.ext) for s in segs]
+    kept = exported(plan)
+    number = {s.index: k for k, s in enumerate(kept, start=1)}
+    # Every segment is cut (one pass over the source, gapless); deleted ones are dropped.
+    outputs = [
+        folder / (track_name(number[s.index], s.title, len(kept), cut.ext) if not s.skip
+                  else f".deleted-{s.index}{cut.ext}")
+        for s in segs
+    ]  # fmt: skip
     how = "stream copy, no re-encode" if cut.mode == "copy" else f"encoding to {cut.encoder}"
-    progress.step(f"Cutting {len(segs)} tracks from the source ({how})")
+    progress.step(f"Cutting {len(kept)} tracks from the source ({how})")
     try:
         cut = cut_tracks(assets.source_audio, cut, [s.start_s for s in segs[1:]],
-                         [folder / n for n in names], segs[-1].end_s)  # fmt: skip
+                         outputs, segs[-1].end_s)  # fmt: skip
     except IngestError as e:
         raise ExportError(f"cutting failed: {e}") from e
+    for s, out in zip(segs, outputs, strict=True):
+        if s.skip:
+            out.unlink(missing_ok=True)
+    names = [out.name for s, out in zip(segs, outputs, strict=True) if not s.skip]
 
     cover = _cover(assets)
     mbids = mbid_for(plan)
     meta = assets.source_meta
     comment = meta.get("webpage_url") or Path(str(meta.get("source") or assets.source_audio)).name
     progress.step("Writing tags and cover art")
-    for s, name in zip(segs, names, strict=True):
-        progress.advance(s.index, len(segs), "tracks")
+    for s, name in zip(kept, names, strict=True):
+        progress.advance(number[s.index] - 1, len(kept), "tracks")
         tags = TrackTags(
             artist=album.artist,
             album=album.title,
             title=s.title,
-            track=s.index + 1,
-            total=len(segs),
+            track=number[s.index],
+            total=len(kept),
             genre=settings.export_genre,
             comment=comment,
             date=album.date,

@@ -226,6 +226,7 @@ class Segment(BaseModel):
     title: str
     confidence: float = Field(ge=0, le=1)
     reasons: list[str] = Field(default_factory=list)  # e.g. "unlabeled"
+    skip: bool = False  # deleted in review: kept in the plan (it tiles), left out of the export
 
     @model_validator(mode="after")
     def _check_order(self) -> Self:

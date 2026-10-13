@@ -19,10 +19,12 @@ import {
   moveCut,
   segmentAt,
   setAlbum,
+  setDeleted,
   setKind,
   setTitle,
   setlistTitles,
   splitAt,
+  trackNumbers,
   validate,
 } from "./plan.js";
 
@@ -33,6 +35,7 @@ const COLORS = {
   mid: "rgba(217, 154, 30, 0.28)",
   low: "rgba(214, 69, 69, 0.28)",
 };
+const DELETED_COLOR = "rgba(128, 128, 128, 0.18)"; // a deleted track: not exported
 const ALBUM_FIELDS = ["artist", "date", "venue_intro", "venue", "city"];
 
 const jobId = decodeURIComponent(location.pathname.split("/").filter(Boolean).pop());
@@ -169,6 +172,8 @@ function cutTooltip(i) {
     b.reasons.join("\n") || "no reasons recorded"}`;
 }
 
+const regionColor = (s) => (s.skip ? DELETED_COLOR : COLORS[confidenceLevel(s.confidence)]);
+
 // Regions mirror the plan: rebuilt when the count changes, otherwise moved in place.
 function syncRegions() {
   if (!regions || !plan) return;
@@ -185,7 +190,7 @@ function syncRegions() {
         resizeStart: i > 0,
         resizeEnd: i < segs.length - 1,
         minLength: MIN_SEGMENT_S,
-        color: COLORS[confidenceLevel(s.confidence)],
+        color: regionColor(s),
         content: String(i + 1),
       }),
     );
@@ -193,24 +198,32 @@ function syncRegions() {
   }
   all.forEach((r, i) => {
     const s = segs[i];
-    const color = COLORS[confidenceLevel(s.confidence)];
+    const color = regionColor(s);
     if (r.start !== s.start_s || r.end !== s.end_s || r.color !== color) {
       r.setOptions({ start: s.start_s, end: s.end_s, color });
     }
     const handle = r.element?.querySelector('[part~="region-handle-left"]');
     if (handle && i > 0) handle.title = cutTooltip(i); // hover a cut: why it is there
+    // the recording's start and end can't move: no handle (and no resize cursor) there
+    if (handle) handle.style.display = i === 0 ? "none" : "";
+    const right = r.element?.querySelector('[part~="region-handle-right"]');
+    if (right) right.style.display = i === segs.length - 1 ? "none" : "";
   });
 }
 
 // A dragged edge is a cut: move it in the plan (which moves the neighbour too).
+// The recording's own start and end are no cuts. The plugin still reports a press on
+// them that moved a pixel ("update-end" ignores resizeStart/resizeEnd); acting on that
+// threw inside the plugin, which then reported it on every redraw and froze the page.
 function onDrag(region, side, done) {
-  if ($("editor").disabled || !plan || (side !== "start" && side !== "end")) {
+  const i = Number(region.id);
+  const cut = side === "start" ? i : i + 1;
+  const isCut = (side === "start" || side === "end") && cut >= 1 && cut < plan?.segments.length;
+  if ($("editor").disabled || !plan || !isCut) {
     if (done) syncRegions();
     return;
   }
-  const i = Number(region.id);
   if (dragBase === null) dragBase = plan;
-  const cut = side === "start" ? i : i + 1;
   plan = moveCut(dragBase, cut, side === "start" ? region.start : region.end);
   syncRegions();
   if (done) {
@@ -312,7 +325,7 @@ function cutRow(i) {
   );
 }
 
-function segmentRow(s, i, n) {
+function segmentRow(s, i, n, number) {
   const level = confidenceLevel(s.confidence);
   const title = el("input", { value: s.title, "aria-label": `title of track ${i + 1}` });
   title.addEventListener("change", () => {
@@ -326,11 +339,17 @@ function segmentRow(s, i, n) {
   );
   // a kind change renumbers the "Track NN" songs after it: rebuild the list
   kind.addEventListener("change", () => commit(setKind(plan, i, kind.value)));
+  const remove = s.skip
+    ? el("button", { type: "button", title: "export this track again",
+                     onclick: () => commit(setDeleted(plan, i, false)) }, "Restore")
+    : el("button", { type: "button", class: "danger", title: "leave this track out of the export",
+                     onclick: () => commit(setDeleted(plan, i, true)) }, "Delete"); // prettier-ignore
   return el(
     "li",
-    { class: "segment", "data-i": i },
+    { class: s.skip ? "segment deleted" : "segment", "data-i": i },
     el("span", { class: `bar ${level}`, title: `confidence ${s.confidence.toFixed(2)}` }),
-    el("span", { class: "no" }, String(i + 1)),
+    el("span", { class: "no", title: s.skip ? "deleted: not exported" : `track ${number}` },
+       s.skip ? "—" : String(number)), // prettier-ignore
     el(
       "div",
       { class: "title-cell" },
@@ -343,6 +362,7 @@ function segmentRow(s, i, n) {
         isFromBanter(s) &&
           el("span", { class: "chip unlabeled", title: "the band announced it: check it" },
              "From banter"), // prettier-ignore
+        s.skip && el("span", { class: "chip deleted" }, "Deleted: not exported"),
       ),
     ),
     kind,
@@ -353,6 +373,7 @@ function segmentRow(s, i, n) {
       i < n - 1 &&
         el("button", { type: "button", title: "merge with the next track",
                        onclick: () => commit(mergeWithNext(plan, i)) }, "Merge ↓"), // prettier-ignore
+      remove,
     ),
   );
 }
@@ -368,10 +389,11 @@ function updateRow(i) {
 
 function renderList() {
   const n = plan.segments.length;
+  const numbers = trackNumbers(plan);
   const items = [];
   plan.segments.forEach((s, i) => {
     if (i > 0) items.push(cutRow(i));
-    items.push(segmentRow(s, i, n));
+    items.push(segmentRow(s, i, n, numbers[i]));
   });
   $("segments").replaceChildren(...items);
   currentRow = -1; // new rows: highlight again

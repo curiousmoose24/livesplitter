@@ -105,6 +105,7 @@ export function mergeWithNext(plan, i) {
     start_s: a.start_s,
     end_s: b.end_s,
     kind: a.kind === "song" || b.kind === "song" ? "song" : "banter",
+    skip: Boolean(a.skip && b.skip), // a kept half keeps the whole
   };
   out.segments.splice(i, 2, merged);
   return normalize(out);
@@ -125,6 +126,20 @@ export function setKind(plan, i, kind) {
   return normalize(out);
 }
 
+// Delete (or restore) a track: it stays in the plan, so the cuts around it stay, and
+// export leaves it out. The tracks after it are numbered without it.
+export function setDeleted(plan, i, deleted) {
+  const out = copy(plan);
+  out.segments[i].skip = Boolean(deleted);
+  return out;
+}
+
+// The track numbers export gives: deleted tracks have none (null).
+export function trackNumbers(plan) {
+  let n = 0;
+  return plan.segments.map((s) => (s.skip ? null : ++n));
+}
+
 export function setAlbum(plan, fields) {
   const out = copy(plan);
   for (const k of ["artist", "date", "venue_intro", "venue", "city"]) {
@@ -138,6 +153,7 @@ export function validate(plan, duration) {
   const segs = plan.segments;
   const problems = [];
   if (!segs.length) return ["the plan has no segments"];
+  if (segs.every((s) => s.skip)) problems.push("every track is deleted");
   if (segs[0].start_s !== 0) problems.push("the first segment doesn't start at 0");
   segs.forEach((s, i) => {
     if (s.index !== i) problems.push(`segment ${i} has index ${s.index}`);

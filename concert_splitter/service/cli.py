@@ -7,12 +7,13 @@ import json
 import logging
 import re
 from pathlib import Path
-from typing import Annotated, get_args
+from typing import Annotated, Literal, get_args
 
 import typer
 
 from concert_splitter import pipeline
 from concert_splitter.config import Settings
+from concert_splitter.decide.segments import BANTER_TITLE, INTRO_TITLE
 from concert_splitter.export import PLAN_FILE
 from concert_splitter.ingest.detect import detect_kind, is_url
 from concert_splitter.ingest.tools import IngestError, duration_of, probe
@@ -228,7 +229,7 @@ def _find_source(
     )  # fmt: skip
 
 
-_CUE_INDEX = re.compile(r"^\s*INDEX\s+01\s+(\d+):(\d{2}):(\d{2})\s*$")
+_CUE_INDEX = re.compile(r"^\s*INDEX\s+(00|01)\s+(\d+):(\d{2}):(\d{2})\s*$")
 _CUE_FIELD = re.compile(r'^\s*(TITLE|PERFORMER|REM DATE|REM VENUE|REM CITY)\s+"?(.*?)"?\s*$')
 _ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 
@@ -241,9 +242,9 @@ def plan_from_cue(text: str, duration_s: float) -> SplitPlan:
         if line.strip().startswith("TRACK"):
             tracks.append({})
         elif m := _CUE_INDEX.match(line):
-            mm, ss, ff = (int(x) for x in m.groups())
-            if tracks:
-                tracks[-1]["start"] = mm * 60 + ss + ff / 75
+            mm, ss, ff = (int(x) for x in m.groups()[1:])
+            if tracks:  # INDEX 00: a pregap, the stretch deleted before this track
+                tracks[-1]["start" if m.group(1) == "01" else "pregap"] = mm * 60 + ss + ff / 75
         elif m := _CUE_FIELD.match(line):
             (tracks[-1] if tracks else album).setdefault(m.group(1), m.group(2))
     if not tracks or any("start" not in t for t in tracks):
@@ -269,11 +270,22 @@ def plan_from_cue(text: str, duration_s: float) -> SplitPlan:
     priors = Priors(artist=album.get("PERFORMER") or None, date=date,
                     venue=venue.strip() or None, city=city.strip() or None,
                     venue_intro=intro)  # fmt: skip
-    segments = [
-        Segment(index=i, start_s=s, end_s=e, title=str(t.get("TITLE") or f"Track {i + 1:02d}"),
-                kind="banter" if t.get("TITLE") == "Banter" else "song", confidence=1.0)
-        for i, (s, e, t) in enumerate(zip(starts, ends, tracks, strict=True))
-    ]  # fmt: skip
+    pregaps = [float(t["pregap"]) if "pregap" in t else None for t in tracks]  # type: ignore[arg-type]
+    segments: list[Segment] = []
+    for k, (start, end, gap, t) in enumerate(zip(starts, ends, pregaps, tracks, strict=True)):
+        title = str(t.get("TITLE") or f"Track {k + 1:02d}")
+        kind: Literal["song", "banter"] = (
+            "banter" if title in (BANTER_TITLE, INTRO_TITLE) else "song"
+        )
+        if gap is not None and gap < start:  # deleted in review: back in the plan, deleted
+            if segments:
+                segments[-1].end_s = gap
+            segments.append(Segment(index=0, start_s=gap, end_s=start, title=BANTER_TITLE,
+                                    kind="banter", confidence=1.0, skip=True))  # fmt: skip
+        segments.append(Segment(index=0, start_s=start, end_s=end, title=title, kind=kind,
+                                confidence=1.0))  # fmt: skip
+    for i, seg in enumerate(segments):
+        seg.index = i
     return SplitPlan(job_id="resplit", segments=segments, priors=priors)
 
 

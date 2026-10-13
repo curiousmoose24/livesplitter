@@ -50,6 +50,7 @@ Create the package skeleton, the shared data models every other task depends on,
      - `title`
      - `confidence`
      - `reasons: list[str]` (default empty; e.g. `"unlabeled"`, added in task 08)
+     - `skip: bool` (default False): deleted in review (task 11). The segment stays in the plan, so the plan still tiles the recording; export leaves it out (task 09).
    - `SplitPlan` — fields:
      - `job_id`
      - `segments: list[Segment]`

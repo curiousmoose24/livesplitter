@@ -8,11 +8,14 @@ JSON API (``/jobs``, ``/settings``).
 from __future__ import annotations
 
 import gzip
+import logging
 from pathlib import Path
+from typing import Any, Literal
 
 from fastapi import FastAPI, HTTPException, Request, Response, status
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
 
 from concert_splitter.config import Settings
 from concert_splitter.ingest.tools import IngestError
@@ -20,8 +23,34 @@ from concert_splitter.models import AudioAssets
 from concert_splitter.service.store import JobStore
 from concert_splitter.ui import media
 
+log = logging.getLogger(__name__)
+
 STATIC = Path(__file__).parent / "static"
 NO_CACHE = {"Cache-Control": "no-cache"}  # pages and scripts change with upgrades
+
+
+class RevalidatedFiles(StaticFiles):
+    """Static files the browser must revalidate (a cheap 304 by ETag) before each use.
+
+    Without a Cache-Control header browsers cache them by heuristic: after an upgrade a
+    page could run a new ``review.js`` against an old ``plan.js`` and fail on the import.
+    """
+
+    def file_response(self, *args: Any, **kwargs: Any) -> Response:
+        response = super().file_response(*args, **kwargs)
+        response.headers.update(NO_CACHE)
+        return response
+
+
+class BrowserError(BaseModel):
+    """A problem in a page (``static/report.js``): only the browser saw it."""
+
+    kind: Literal["error", "rejection", "blocked"]
+    message: str = Field(max_length=2000)
+    stack: str = Field(default="", max_length=8000)
+    page: str = Field(default="", max_length=300)
+    last_input: str = Field(default="", max_length=300)  # what the user did just before
+    user_agent: str = Field(default="", max_length=400)
 
 
 def mount(app: FastAPI, store: JobStore, settings: Settings) -> None:
@@ -61,4 +90,11 @@ def mount(app: FastAPI, store: JobStore, settings: Settings) -> None:
             raise HTTPException(status.HTTP_500_INTERNAL_SERVER_ERROR, str(e)) from e
         return FileResponse(path, media_type="audio/mpeg", headers=NO_CACHE)
 
-    app.mount("/static", StaticFiles(directory=STATIC), name="static")
+    @app.post("/ui/errors", status_code=status.HTTP_204_NO_CONTENT, include_in_schema=False)
+    def browser_error(report: BrowserError, request: Request) -> None:
+        client = request.client.host if request.client else None
+        fields = report.model_dump()
+        fields["error"] = fields.pop("message")  # "message" is the log record's own
+        log.warning("browser error", extra={**fields, "client": client})
+
+    app.mount("/static", RevalidatedFiles(directory=STATIC), name="static")

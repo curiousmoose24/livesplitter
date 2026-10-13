@@ -4,6 +4,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
+  setDeleted,
+  trackNumbers,
   BY_HAND,
   FROM_BANTER,
   MIN_SEGMENT_S,
@@ -195,4 +197,19 @@ test("segmentAt, confidence levels and clock", () => {
   assert.equal(clock(65), "1:05");
   assert.equal(clock(3725.25, 1), "1:02:05.3");
   assert.equal(clock(5.04, 1), "0:05.0");
+});
+
+test("a deleted track keeps its cuts and loses its number", () => {
+  const p = setDeleted(plan(), 1, true);
+  assert.deepEqual(cutTimes(p), cutTimes(plan())); // the plan still tiles
+  assert.deepEqual(trackNumbers(p), [1, null, 2, 3]);
+  assert.deepEqual(validate(p, DURATION), []);
+  assert.equal(plan().segments[1].skip, undefined); // a new plan, not an edit in place
+  assert.deepEqual(trackNumbers(setDeleted(p, 1, false)), [1, 2, 3, 4]);
+  let all = plan();
+  for (let i = 0; i < all.segments.length; i++) all = setDeleted(all, i, true);
+  assert.deepEqual(validate(all, DURATION), ["every track is deleted"]);
+  // merging with a kept neighbour keeps the whole
+  assert.equal(mergeWithNext(p, 0).segments[0].skip, false);
+  assert.equal(mergeWithNext(setDeleted(p, 2, true), 1).segments[1].skip, true);
 });

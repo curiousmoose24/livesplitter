@@ -11,8 +11,8 @@ from pathlib import Path
 
 from concert_splitter import progress
 from concert_splitter.config import Settings
-from concert_splitter.decide.align import align
 from concert_splitter.decide.segments import build_plan
+from concert_splitter.decide.talk import align_around_talk
 from concert_splitter.export import export as export_plan
 from concert_splitter.ingest import ingest
 from concert_splitter.log import stage_timer
@@ -54,7 +54,7 @@ def analyze(
             f"Fitting the {n} setlist songs to the audio" if n
             else "Choosing cuts from the audio alone (no setlist found)"
         )  # fmt: skip
-        boundaries = align(priors, signals, assets.duration_s, settings)
+        boundaries = align_around_talk(priors, signals, assets.duration_s, settings)
         progress.step("Snapping cuts into gaps, naming and grading the segments")
         plan = build_plan(
             job, priors, signals, boundaries, assets.duration_s, settings, hints=banter.hints

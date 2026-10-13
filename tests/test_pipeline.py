@@ -46,7 +46,7 @@ def test_given_priors_skip_the_priors_stage(monkeypatch: pytest.MonkeyPatch) -> 
         return []
 
     monkeypatch.setattr(pipeline, "compute_signals", lambda *_a: SignalSet())
-    monkeypatch.setattr(pipeline, "align", align)
+    monkeypatch.setattr(pipeline, "align_around_talk", align)
     monkeypatch.setattr(
         pipeline, "build_plan", lambda job, p, *_a, **_k: SplitPlan(job_id=job.id, priors=p)
     )

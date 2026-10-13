@@ -3,6 +3,7 @@
 import datetime as dt
 import gzip
 import json
+import logging
 import os
 import shutil
 import subprocess
@@ -65,8 +66,14 @@ def test_pages_and_scripts_are_served(client: TestClient) -> None:
         "output.js",
         "api.js",
         "style.css",
+        "report.js",
     ):
-        assert client.get(f"/static/{name}").status_code == 200, name
+        r = client.get(f"/static/{name}")
+        assert r.status_code == 200, name
+        # revalidated before each use: an upgrade never mixes old and new modules
+        assert r.headers["cache-control"] == "no-cache", name
+        assert client.get(f"/static/{name}", headers={"if-none-match": r.headers["etag"]}
+                          ).status_code == 304  # fmt: skip
     script = (ROOT / "concert_splitter/ui/static/review.js").read_text()
     for imported in ("./vendor/wavesurfer-7.12.12/wavesurfer.esm.js",
                      "./vendor/wavesurfer-7.12.12/regions.esm.js"):  # fmt: skip
@@ -534,3 +541,21 @@ def test_rerun_goes_back_to_review_for_an_auto_job(client: TestClient, store: Jo
     assert not store.get(record.id).auto_export
     assert client.service.worker.run_once()  # type: ignore[attr-defined]
     assert store.get(record.id).status is JobStatus.awaiting_review
+
+
+def test_browser_errors_reach_the_server_log(
+    client: TestClient, caplog: pytest.LogCaptureFixture
+) -> None:
+    for page in ("/", "/review/x"):  # loaded before the modules, to catch theirs too
+        html = client.get(page).text
+        assert html.index("/static/report.js") < html.index('type="module"')
+    clicked = 'click on button.danger (row 3) "Delete"'
+    report = {"kind": "error", "message": "boom", "stack": "at commit (review.js:97)",
+              "page": "/review/x", "last_input": clicked}  # fmt: skip
+    with caplog.at_level(logging.WARNING, logger="concert_splitter.ui.routes"):
+        assert client.post("/ui/errors", json=report).status_code == 204
+    rec = next(r for r in caplog.records if r.getMessage() == "browser error")
+    got = (rec.kind, rec.error, rec.last_input)  # type: ignore[attr-defined]
+    assert got == ("error", "boom", clicked)
+    assert client.post("/ui/errors", json={**report, "kind": "other"}).status_code == 422
+    assert client.post("/ui/errors", json={**report, "message": "x" * 3000}).status_code == 422
