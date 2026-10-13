@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+  <!-- livesplitter's tab icon: scissors (in the header logo, between a microphone and a disk) -->
+  <style>
+    .ring { stroke: #1c1f24 } .blade { stroke: #2f6fde } .pin { fill: #1c1f24 }
+    @media (prefers-color-scheme: dark) { .ring { stroke: #e7e9ec } .blade { stroke: #5b8ff0 } .pin { fill: #e7e9ec } }
+  </style>
+  <path class="blade" d="M8.6 8.4 21 18.6M8.6 15.6 21 5.4"/>
+  <circle class="ring" cx="5.6" cy="6.2" r="3.1"/>
+  <circle class="ring" cx="5.6" cy="17.8" r="3.1"/>
+  <circle class="pin" cx="13" cy="12" r="1.1"/>
+</svg>

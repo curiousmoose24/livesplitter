@@ -140,6 +140,13 @@ table.jobs tr.open > td { background: var(--chip); border-bottom: 0; }
 tr.open .chevron { transform: rotate(90deg); }
 
 h1 { font-size: 1.3rem; margin: 0; }
+
+/* the logo: a microphone, scissors, a disk (the scissors are the tab icon, favicon.svg) */
+.brand { display: inline-flex; align-items: center; gap: 10px; }
+.logo { height: 1.5em; width: auto; color: var(--text); flex: none; }
+.logo .logo-blade { stroke: var(--accent); }
+.logo-small { height: 1.25em; }
+.brand-link { display: inline-flex; }
 h2 { font-size: 1.05rem; margin: 0 0 8px; }
 
 a { color: var(--accent); }

@@ -60,6 +60,7 @@ def test_pages_and_scripts_are_served(client: TestClient) -> None:
     page = client.get("/")
     assert page.status_code == 200 and "text/html" in page.headers["content-type"]
     assert "/static/list.js" in page.text
+    assert 'class="logo"' in page.text and "/static/favicon.svg" in page.text  # mic / disk
     review = client.get("/review/anything")
     assert review.status_code == 200 and "/static/review.js" in review.text
     assert 'id="choose-output"' in review.text  # next to Export
@@ -79,6 +80,7 @@ def test_pages_and_scripts_are_served(client: TestClient) -> None:
         "apikey.js",
         "copy.js",
         "wave.js",
+        "favicon.svg",
     ):
         r = client.get(f"/static/{name}")
         assert r.status_code == 200, name
