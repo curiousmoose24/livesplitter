@@ -102,3 +102,9 @@ any song (`segments.long_talk`).
 - Less talk than that (a count-in alone, applause, tuning) stays with the first song, as before. Openings over 60 s without music were already their own segment.
 - `cs resplit` reads "Intro" back as banter.
 - On the KEXP session: Intro 0–15.7 s (last word at 15.1 s), then Dylan Thomas. Tiny Desk (no intro) is unchanged.
+
+**Addendum — spoken outros:** the same applies at the end. At least 5 s of transcribed talk after the music ("…live on KEXP. Thank you all so much") becomes a banter segment titled "Outro". Talk that began before the last cut (the singer talking over the last song and on) is no outro to cut before: the cut goes where the music ends.
+- The cut goes at the quietest point within 1 s before the first word, so the applause stays with the song that earned it.
+- If the first word comes more than 60 s after the music ends, the cut goes where the music ends, as before.
+- The cuts at both ends take their confidence from the music *or* the talk changing there (the larger of the two contrasts). Music alone rated the KEXP intro cut 0.62, and it pulled Dylan Thomas down with it.
+- On the KEXP session: Intro 0–15.7 s (0.95), Outro from 1747.8 s, just before "Nicely done" at 1748.4 s (0.94). Easy/Lucky/Free keeps its applause.

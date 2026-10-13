@@ -68,8 +68,8 @@ This output may go into a beets-managed library. beets tends to re-match live tr
 - **Speed (2-hour show, 20 tracks):** FLAC ~9 s, MP3 stream copy ~1 s.
 
 **Addendum — deleted tracks (`Segment.skip`):**
-- Every segment is still cut, in one pass, so the kept tracks are exactly what a full export gives. The deleted ones are written under hidden names and removed before the album moves into place.
+- Every segment is still cut, in one pass, so the kept tracks are exactly what a full export gives. Exact cuts don't encode the deleted ones at all. A stream copy writes them (the segment muxer cuts every part, at next to no cost) and removes them before the album moves into place.
 - The kept tracks are numbered 1…N in file names, `tracknumber` and `tracktotal`. `plan.json` keeps the deleted segments.
 - **Cue sheet:** only the kept tracks are listed. A deleted stretch becomes the next track's `INDEX 00` pregap, which players skip. `cs resplit` reads a pregap back as a deleted banter segment.
-  - A deleted last track has no next track to carry its pregap, so a re-split from the cue gives it back to the track before it. A re-split from `plan.json` keeps it.
+  - A deleted last track has no next track to carry its pregap: a `REM DELETED_FROM mm:ss:ff` line after the last track marks it (players ignore `REM`), and `cs resplit` reads it back as a deleted "Outro" segment.
 - A plan with every track deleted is refused.

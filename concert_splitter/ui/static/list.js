@@ -4,10 +4,12 @@ import { setupAdd } from "./add.js";
 import { el, get, put, statusText } from "./api.js";
 import { confidenceLevel } from "./plan.js";
 import { progressView } from "./progress.js";
+import { setupSources } from "./sources.js";
 
 const POLL_MS = 4000;
 const POLL_BUSY_MS = 1500; // while a job runs, so its progress reads as live
 let anyRunning = false;
+let shownJson = null; // the jobs the table shows: rebuilt only when they change
 
 function sourceName(source) {
   return source.split(/[\\/]/).filter(Boolean).pop() || source;
@@ -48,7 +50,12 @@ function row(job) {
 async function refresh() {
   try {
     const [jobs, health] = await Promise.all([get("/jobs"), get("/health")]);
-    document.getElementById("jobs").replaceChildren(...jobs.flatMap(rows));
+    const json = JSON.stringify(jobs);
+    if (json !== shownJson) {
+      // (a rebuild under the pointer flickers and drops a click in progress)
+      document.getElementById("jobs").replaceChildren(...jobs.flatMap(rows));
+      shownJson = json;
+    }
     anyRunning = jobs.some((j) => j.progress);
     document.getElementById("empty").hidden = jobs.length > 0;
     document.getElementById("health").textContent =
@@ -89,5 +96,6 @@ document.getElementById("settings").addEventListener("submit", async (ev) => {
 });
 
 setupAdd(refresh);
+setupSources();
 loop();
 loadSettings().catch(() => {});

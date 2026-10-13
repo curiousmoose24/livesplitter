@@ -116,6 +116,16 @@ test("merge removes the cut and keeps a real title", () => {
   assert.deepEqual(validate(p, DURATION), []);
 });
 
+test("merging banter into a song keeps the song's title", () => {
+  const intro = setKind(setTitle(plan(), 0, "Intro"), 0, "banter"); // Intro, Banter, Middle, ...
+  const p = mergeWithNext(setTitle(setKind(intro, 1, "song"), 1, "First Song"), 0); // Intro + a song
+  assert.deepEqual([p.segments[0].title, p.segments[0].kind], ["First Song", "song"]);
+  const q = mergeWithNext(plan(), 1); // Banter + "Middle"
+  assert.deepEqual([q.segments[1].title, q.segments[1].kind], ["Middle", "song"]);
+  const r = mergeWithNext(setKind(plan(), 2, "banter"), 1); // two banters: the first's
+  assert.deepEqual([r.segments[1].title, r.segments[1].kind], ["Banter", "banter"]);
+});
+
 test("unlabeled songs keep song-order numbers; names typed by hand are kept", () => {
   const p = setKind(plan(), 2, "banter"); // Middle isn't a song: Track 03 is song 2 now
   assert.equal(p.segments[3].title, "Track 02");

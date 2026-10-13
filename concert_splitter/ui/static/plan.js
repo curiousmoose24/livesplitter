@@ -99,7 +99,9 @@ export function mergeWithNext(plan, i) {
   if (i < 0 || i >= plan.segments.length - 1) return null;
   const out = copy(plan);
   const [a, b] = out.segments.slice(i, i + 2);
-  const keep = isUnlabeled(a) && !isUnlabeled(b) ? b : a; // keep a real title
+  // keep a real title, and a song's over a banter's ("Intro" + a song is that song)
+  let keep = isUnlabeled(a) && !isUnlabeled(b) ? b : a;
+  if (a.kind !== b.kind) keep = a.kind === "song" ? a : b;
   const merged = {
     ...keep,
     start_s: a.start_s,

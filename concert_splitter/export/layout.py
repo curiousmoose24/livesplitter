@@ -104,6 +104,8 @@ def cue_sheet(plan: SplitPlan, album: Album, source_name: str, genre: str) -> st
             lines.append(f"    INDEX 00 {cue_time(skipped_from)}")
             skipped_from = None
         lines.append(f"    INDEX 01 {cue_time(s.start_s)}")
+    if skipped_from is not None:  # deleted at the end: no next track to hold it as a pregap
+        lines.append(f"REM DELETED_FROM {cue_time(skipped_from)}")
     return "\n".join(lines) + "\n"
 
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -96,3 +97,30 @@ def download(url: str, job_dir: Path, settings: Settings) -> tuple[Path, dict[st
         },
     )
     return media, meta
+
+
+MAX_SITE_NAME = 40  # a longer IE_DESC is a sentence, not a name
+
+
+@lru_cache(maxsize=1)  # per process: yt-dlp is upgraded at start (CS_UPDATE_YTDLP)
+def supported_sites() -> list[str]:
+    """The sites this yt-dlp can download from, one name each, sorted.
+
+    One extractor module is one site (YouTube has ~30 extractors: videos, playlists,
+    tabs ...). It is named by its main extractor: its description when that is a short
+    name ("archive.org video and audio"), else its IE name without the ":variant".
+    Broken extractors and the generic one (any page with a media link) are left out.
+    """
+    from yt_dlp.extractor import gen_extractor_classes
+
+    modules: dict[str, list[type]] = {}
+    for ie in gen_extractor_classes():
+        if ie.IE_NAME != "generic" and ie.working():
+            modules.setdefault(getattr(ie, "_module", ie.__module__), []).append(ie)
+    names = set()
+    for ies in modules.values():
+        main = min(ies, key=lambda ie: (":" in ie.IE_NAME, len(ie.IE_NAME)))
+        desc = main.IE_DESC if isinstance(main.IE_DESC, str) else ""
+        short = desc and len(desc) <= MAX_SITE_NAME and ";" not in desc
+        names.add(desc if short else main.IE_NAME.split(":")[0])
+    return sorted(names, key=str.casefold)

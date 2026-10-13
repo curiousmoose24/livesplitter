@@ -14,6 +14,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 
+import yt_dlp
 from fastapi import FastAPI, HTTPException, Request, Response, status
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import PlainTextResponse
@@ -24,6 +25,7 @@ from concert_splitter.config import Settings
 from concert_splitter.export import ExportError, check_plan
 from concert_splitter.ingest.detect import VIDEO_EXTENSIONS, detect_kind, is_url
 from concert_splitter.ingest.tools import IngestError, audio_streams, has_video_stream, probe
+from concert_splitter.ingest.youtube import supported_sites
 from concert_splitter.models import (
     Job,
     JobOverrides,
@@ -44,6 +46,9 @@ from concert_splitter.ui import routes as ui
 log = logging.getLogger(__name__)
 
 UPLOAD_DIR = ".uploads"  # inside input_dir (same filesystem: the final move is a rename)
+# Uploads are written in pieces this big, off the event loop: a write to the media array
+# can take a while, and the other requests (the review page, polling) mustn't wait on it.
+UPLOAD_WRITE_BYTES = 8 << 20
 
 # 422: Starlette renamed its constant (_ENTITY to _CONTENT) between versions
 UNPROCESSABLE = 422
@@ -255,8 +260,14 @@ def create_app(settings: Settings | None = None, service: Service | None = None,
         tmp = tmp_dir / f"{uuid.uuid4().hex}{Path(name).suffix.lower()}"
         try:
             with tmp.open("wb") as f:
+                buf = bytearray()
                 async for chunk in request.stream():
-                    f.write(chunk)
+                    buf += chunk
+                    if len(buf) >= UPLOAD_WRITE_BYTES:
+                        await run_in_threadpool(f.write, bytes(buf))
+                        buf.clear()
+                if buf:
+                    await run_in_threadpool(f.write, bytes(buf))
             return await run_in_threadpool(_submit_upload, tmp, name, auto_export)
         finally:
             tmp.unlink(missing_ok=True)
@@ -314,8 +325,9 @@ def create_app(settings: Settings | None = None, service: Service | None = None,
             raise HTTPException(UNPROCESSABLE, str(e)) from e
         try:  # the running check happens inside the write: the worker can't sneak in
             record = store.update(
-                job_id, JobStatus.awaiting_review, require=not_running, plan=plan, error=None
-            )
+                job_id, JobStatus.awaiting_review, require=_not_queued_or_running, plan=plan,
+                error=None,
+            )  # fmt: skip
         except Conflict as e:
             raise conflict(e) from e
         return JobDetail.of(record)
@@ -346,6 +358,11 @@ def create_app(settings: Settings | None = None, service: Service | None = None,
         )
         svc.worker.wake()
         return JobDetail.of(record)
+
+    @app.get("/sources")
+    def sources() -> dict[str, object]:
+        """What links yt-dlp takes: its version and the sites it can download from."""
+        return {"yt_dlp_version": yt_dlp.version.__version__, "sites": supported_sites()}
 
     @app.get("/settings")
     def get_settings() -> prefs.Prefs:
@@ -398,6 +415,13 @@ def create_app(settings: Settings | None = None, service: Service | None = None,
 
     ui.mount(app, store, settings)
     return app
+
+
+def _not_queued_or_running(record: JobRecord) -> str | None:
+    """A saved plan would set a queued job back to review: its re-run silently dropped."""
+    if record.status is JobStatus.queued:
+        return "the job is queued to be analyzed again; its new plan replaces this one"
+    return not_running(record)
 
 
 def _free_name(folder: Path, name: str) -> Path:

@@ -130,11 +130,18 @@ def copy_cmd(source: Path, cut: CutPlan, cuts_s: list[float], pattern: Path) -> 
     return [*cmd, str(pattern)]
 
 
-def exact_cmd(source: Path, cut: CutPlan, cuts_s: list[float], outputs: list[Path]) -> list[str]:
-    """Decode once, ``atrim`` at sample positions, encode every track (one output each)."""
-    n = len(outputs)
-    if n != len(cuts_s) + 1:
-        raise ValueError(f"{n} outputs for {len(cuts_s)} cuts")
+def exact_cmd(
+    source: Path, cut: CutPlan, cuts_s: list[float], outputs: list[Path | None]
+) -> list[str]:
+    """Decode once, ``atrim`` at sample positions, encode every track (one output each).
+
+    A ``None`` output (a track deleted in review) is not encoded at all."""
+    if len(outputs) != len(cuts_s) + 1:
+        raise ValueError(f"{len(outputs)} outputs for {len(cuts_s)} cuts")
+    kept = [i for i, out in enumerate(outputs) if out is not None]
+    if not kept:
+        raise ValueError("no outputs to write")
+    n = len(kept)
     edges = [0, *(round(t * cut.sample_rate) for t in cuts_s), None]
 
     def trim(i: int) -> str:
@@ -148,36 +155,41 @@ def exact_cmd(source: Path, cut: CutPlan, cuts_s: list[float], outputs: list[Pat
 
     head = f"[0:{cut.stream_index}]asetpts=N/SR/TB"  # timeline = decoded sample count
     if n == 1:
-        graph = f"{head},{trim(0)}"
+        graph = f"{head},{trim(kept[0])}"
     else:
-        labels = "".join(f"[a{i}]" for i in range(n))
-        graph = ";".join([f"{head},asplit={n}{labels}", *(f"[a{i}]{trim(i)}" for i in range(n))])
+        labels = "".join(f"[a{i}]" for i in kept)
+        graph = ";".join([f"{head},asplit={n}{labels}", *(f"[a{i}]{trim(i)}" for i in kept)])
     cmd = ["ffmpeg", "-nostdin", "-hide_banner", "-nostats", "-y", "-i", str(source),
            "-filter_complex", graph]  # fmt: skip
-    for i, out in enumerate(outputs):
+    for i in kept:
         cmd += ["-map", f"[o{i}]", "-map_metadata", "-1", "-c:a", cut.encoder]
         if cut.encoder != "flac" and cut.bitrate:
             cmd += ["-b:a", str(cut.bitrate)]
-        cmd.append(str(out))
+        cmd.append(str(outputs[i]))
     return cmd
 
 
 def cut_tracks(
-    source: Path, cut: CutPlan, cuts_s: list[float], outputs: list[Path], duration_s: float
+    source: Path, cut: CutPlan, cuts_s: list[float], outputs: list[Path | None], duration_s: float
 ) -> CutPlan:
-    """Write ``outputs`` (one per segment, in order) from ``source``; returns how it cut."""
+    """Write ``outputs`` (one per segment, in order; ``None``: deleted, not written) from
+    ``source``; returns how it cut."""
     if cut.mode == "exact":
         run_cmd(exact_cmd(source, cut, cuts_s, outputs), progress_s=duration_s)
         return cut
     lengths = [b - a for a, b in itertools.pairwise([0.0, *cuts_s, duration_s])]
     if min(lengths) >= MIN_COPY_TRACK_S:
-        folder = outputs[0].parent
+        # the segment muxer writes every part (copying a deleted one costs next to nothing)
+        folder = next(out for out in outputs if out is not None).parent
         pattern = folder / f"part%04d{cut.ext}"
         run_cmd(copy_cmd(source, cut, cuts_s, pattern), progress_s=duration_s)
         parts = sorted(folder.glob(f"part[0-9][0-9][0-9][0-9]{cut.ext}"))
         if len(parts) == len(outputs):
             for part, out in zip(parts, outputs, strict=True):
-                part.rename(out)
+                if out is None:
+                    part.unlink()
+                else:
+                    part.rename(out)
             return cut
         for part in parts:
             part.unlink()

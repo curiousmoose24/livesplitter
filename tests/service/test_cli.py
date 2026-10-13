@@ -184,11 +184,51 @@ def test_resplit_uses_the_decoded_length_the_plan_was_made_on(env: Settings) -> 
     assert _find_source(None, None, src, env).duration_s != 123.456  # --source: probed
 
 
-def test_an_intro_comes_back_as_banter_from_the_cue() -> None:
+def test_an_intro_and_outro_come_back_as_banter_from_the_cue() -> None:
     cue = (
         'PERFORMER "The Band"\nTITLE "Live on KEXP"\nFILE "show.webm" WAVE\n'
         '  TRACK 01 AUDIO\n    TITLE "Intro"\n    INDEX 01 00:00:00\n'
         '  TRACK 02 AUDIO\n    TITLE "Song"\n    INDEX 01 00:15:00\n'
+        '  TRACK 03 AUDIO\n    TITLE "Outro"\n    INDEX 01 00:25:00\n'
     )
     back = plan_from_cue(cue, 30.0)
-    assert [(s.kind, s.title) for s in back.segments] == [("banter", "Intro"), ("song", "Song")]
+    got = [(s.kind, s.title) for s in back.segments]
+    assert got == [("banter", "Intro"), ("song", "Song"), ("banter", "Outro")]
+
+
+def test_a_deleted_ending_comes_back_deleted_from_the_cue() -> None:
+    from tests.export.test_export import PRIORS, plan_for
+
+    plan = plan_for(30.0, [7.32, 19.08], ["Opener", "Closer", "Outro"])
+    segs = [s.model_copy(update={"skip": s.index == 2}) for s in plan.segments]
+    cue = layout.cue_sheet(plan.model_copy(update={"segments": segs}),
+                           layout.Album.from_priors(PRIORS), "show.flac", "Live")  # fmt: skip
+    back = plan_from_cue(cue, 30.0)
+    got = [(s.title, s.skip) for s in back.segments]
+    assert got == [("Opener", False), ("Closer", False), ("Outro", True)]
+    assert [s.end_s for s in back.segments] == pytest.approx([7.32, 19.08, 30.0], abs=1 / 75)
+
+
+def test_resplit_of_a_copy_leaves_the_album_it_copies_alone(env: Settings,
+                                                            tmp_path: Path) -> None:  # fmt: skip
+    first, src = _exported_album(env, tmp_path)
+    copy, _ = _exported_album(env, tmp_path)  # the same show again: " (2)"
+    assert copy.name == f"{first.name} (2)"
+    plan = json.loads((copy / "plan.json").read_text())
+    plan["segments"][1]["title"] = "Renamed"
+    (copy / "plan.json").write_text(json.dumps(plan))
+    r = runner.invoke(app, ["resplit", str(copy), "--source", str(src)])
+    assert r.exit_code == 0, r.output
+    assert "02 - Renamed.flac" in {p.name for p in copy.glob("*.flac")}
+    assert "02 - Two.flac" in {p.name for p in first.glob("*.flac")}  # untouched
+    assert sorted(p.name for p in first.parent.iterdir()) == [first.name, copy.name]
+
+
+def test_resplit_exports_in_the_format_chosen_in_the_ui(env: Settings, tmp_path: Path) -> None:
+    from concert_splitter.service import prefs
+
+    album, src = _exported_album(env, tmp_path)
+    prefs.save(env, prefs.Prefs(export_format="mp3"))
+    r = runner.invoke(app, ["resplit", str(album), "--source", str(src)])
+    assert r.exit_code == 0, r.output
+    assert [p.suffix for p in sorted(album.glob("0*"))] == [".mp3"] * 3

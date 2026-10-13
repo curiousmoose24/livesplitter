@@ -22,10 +22,19 @@
              accept="audio/*,video/*,.flac,.mkv,.opus,.wv,.ape,.m2ts,.mts,.ts">
       <strong>Drop audio or video files, or links, here</strong>
       <span class="muted small">or click to choose files</span>
+      <span id="sources-summary" class="muted small">Links from YouTube and the other sites yt-dlp supports</span>
     </label>
+    <details id="sources" class="sources">
+      <summary>Show the supported sites</summary>
+      <input id="sources-filter" type="search" placeholder="Filter, e.g. bandcamp" aria-label="Filter sites">
+      <p id="sources-note" class="muted small"></p>
+      <ul id="sources-list" class="sources-list"></ul>
+    </details>
     <form id="link" class="settings-row link-row">
       <input id="url" type="url" placeholder="https://www.youtube.com/watch?v=…" aria-label="Link">
-      <button class="primary" type="submit">Add link</button>
+      <button class="primary icon" type="submit" title="Add link" aria-label="Add link">
+        <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M8 2v12M2 8h12" stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none"/></svg>
+      </button>
     </form>
     <ul id="uploads" class="uploads"></ul>
   </section>

@@ -40,7 +40,7 @@ def test_plan_editing_js() -> None:
     node = shutil.which("node")
     if node is None:
         pytest.skip("node not installed")
-    names = ("plan.test.mjs", "progress.test.mjs", "files.test.mjs")
+    names = ("plan.test.mjs", "progress.test.mjs", "files.test.mjs", "sources.test.mjs")
     tests = [str(ROOT / "tests/ui" / name) for name in names]
     proc = subprocess.run([node, "--test", *tests],
                           capture_output=True, text=True, check=False)  # fmt: skip
@@ -67,6 +67,7 @@ def test_pages_and_scripts_are_served(client: TestClient) -> None:
         "api.js",
         "style.css",
         "report.js",
+        "sources.js",
     ):
         r = client.get(f"/static/{name}")
         assert r.status_code == 200, name
@@ -559,3 +560,16 @@ def test_browser_errors_reach_the_server_log(
     assert got == ("error", "boom", clicked)
     assert client.post("/ui/errors", json={**report, "kind": "other"}).status_code == 422
     assert client.post("/ui/errors", json={**report, "message": "x" * 3000}).status_code == 422
+
+
+def test_sources_lists_the_sites_yt_dlp_supports(client: TestClient) -> None:
+    from concert_splitter.ingest.youtube import supported_sites
+
+    data = client.get("/sources").json()
+    sites = data["sites"]
+    assert data["yt_dlp_version"] and sites == supported_sites()
+    assert len(sites) > 500  # yt-dlp has ~1,600 extractors over ~800 sites
+    assert {"YouTube", "Bandcamp"} <= set(sites) and "generic" not in sites
+    assert sites == sorted(sites, key=str.casefold) and len(set(sites)) == len(sites)
+    assert not [s for s in sites if s.lower().startswith("youtube:")]  # one per site
+    assert "sources-summary" in client.get("/").text

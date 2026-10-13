@@ -13,7 +13,7 @@ import typer
 
 from concert_splitter import pipeline
 from concert_splitter.config import Settings
-from concert_splitter.decide.segments import BANTER_TITLE, INTRO_TITLE
+from concert_splitter.decide.segments import BANTER_TITLE, INTRO_TITLE, OUTRO_TITLE
 from concert_splitter.export import PLAN_FILE
 from concert_splitter.ingest.detect import detect_kind, is_url
 from concert_splitter.ingest.tools import IngestError, duration_of, probe
@@ -101,7 +101,7 @@ def resplit(
 ) -> None:
     """Re-export an album from its plan.json (or .cue), e.g. after editing titles or cuts."""
     setup_logging()
-    settings = Settings()
+    settings = _settings()  # the export format chosen in the UI applies here too
     album_dir = album_dir.expanduser().resolve()
     plan_file = album_dir / PLAN_FILE
     cues = sorted(album_dir.glob("*.cue"))
@@ -116,14 +116,15 @@ def resplit(
     assets = _find_source(plan.job_id if plan else None, cue_name, source, settings)
     if plan is None:
         plan = plan_from_cue(cues[0].read_text(encoding="utf-8"), assets.duration_s)
-    # the album goes back where it was: <library>/<Artist>/<album>
-    target = settings.model_copy(update={"output_dir": album_dir.parent.parent, "overwrite": True})
+    # The album goes back where it was: <library>/<Artist>/<album>. It replaces this folder
+    # (a " (2)" copy too), never another album that has the name the plan now gives.
+    target = settings.model_copy(update={"output_dir": album_dir.parent.parent})
     cover = album_dir / "cover.jpg"
     if cover.is_file():
         assets = assets.model_copy(
             update={"source_meta": {**assets.source_meta, "thumbnail": str(cover)}}
         )
-    for track in pipeline.export(plan, assets, target):
+    for track in pipeline.export(plan, assets, target, replace=album_dir):
         typer.echo(str(track))
 
 
@@ -230,6 +231,8 @@ def _find_source(
 
 
 _CUE_INDEX = re.compile(r"^\s*INDEX\s+(00|01)\s+(\d+):(\d{2}):(\d{2})\s*$")
+# what export writes after the last track when the end of the recording was deleted
+_CUE_DELETED = re.compile(r"^\s*REM\s+DELETED_FROM\s+(\d+):(\d{2}):(\d{2})\s*$")
 _CUE_FIELD = re.compile(r'^\s*(TITLE|PERFORMER|REM DATE|REM VENUE|REM CITY)\s+"?(.*?)"?\s*$')
 _ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 
@@ -238,8 +241,12 @@ def plan_from_cue(text: str, duration_s: float) -> SplitPlan:
     """A plan from one of our cue sheets (the album's metadata and track starts)."""
     album: dict[str, str] = {}
     tracks: list[dict[str, object]] = []
+    deleted_from: float | None = None
     for line in text.splitlines():
-        if line.strip().startswith("TRACK"):
+        if m := _CUE_DELETED.match(line):
+            mm, ss, ff = (int(x) for x in m.groups())
+            deleted_from = mm * 60 + ss + ff / 75
+        elif line.strip().startswith("TRACK"):
             tracks.append({})
         elif m := _CUE_INDEX.match(line):
             mm, ss, ff = (int(x) for x in m.groups()[1:])
@@ -250,7 +257,9 @@ def plan_from_cue(text: str, duration_s: float) -> SplitPlan:
     if not tracks or any("start" not in t for t in tracks):
         raise typer.BadParameter("the cue sheet has no usable tracks")
     starts = [float(t["start"]) for t in tracks]  # type: ignore[arg-type]
-    ends = [*starts[1:], duration_s]
+    if deleted_from is not None and not starts[-1] < deleted_from < duration_s:
+        deleted_from = None  # not one of ours, or out of range: ignored
+    ends = [*starts[1:], deleted_from or duration_s]
     date = None
     if raw := album.get("REM DATE"):
         try:
@@ -275,7 +284,7 @@ def plan_from_cue(text: str, duration_s: float) -> SplitPlan:
     for k, (start, end, gap, t) in enumerate(zip(starts, ends, pregaps, tracks, strict=True)):
         title = str(t.get("TITLE") or f"Track {k + 1:02d}")
         kind: Literal["song", "banter"] = (
-            "banter" if title in (BANTER_TITLE, INTRO_TITLE) else "song"
+            "banter" if title in (BANTER_TITLE, INTRO_TITLE, OUTRO_TITLE) else "song"
         )
         if gap is not None and gap < start:  # deleted in review: back in the plan, deleted
             if segments:
@@ -284,6 +293,9 @@ def plan_from_cue(text: str, duration_s: float) -> SplitPlan:
                                     kind="banter", confidence=1.0, skip=True))  # fmt: skip
         segments.append(Segment(index=0, start_s=start, end_s=end, title=title, kind=kind,
                                 confidence=1.0))  # fmt: skip
+    if deleted_from is not None:
+        segments.append(Segment(index=0, start_s=deleted_from, end_s=duration_s, kind="banter",
+                                title=OUTRO_TITLE, confidence=1.0, skip=True))  # fmt: skip
     for i, seg in enumerate(segments):
         seg.index = i
     return SplitPlan(job_id="resplit", segments=segments, priors=priors)

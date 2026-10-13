@@ -56,7 +56,9 @@ over the music without it, so it ends up between two songs, whole. With
 `CS_GAP_POLICY=separate_if_long` (as in `compose.yml`) it becomes its own track titled
 "Banter"; with `to_previous` (the default) it stays at the end of the song before it.
 A recording that opens with talk (an announcer's "You're listening to …", at least 5 s
-of it before the music) gets that as its own track, "Intro", under either policy.
+of it before the music) gets that as its own track, "Intro", under either policy; one
+that ends with talk gets an "Outro", cut just before the first word (the applause stays
+with the last song).
 
 ### Fingerprint votes (optional, off by default)
 
@@ -90,7 +92,9 @@ Open `http://<host>:8765/`: the job list, and a review page per job. On the list
 drop audio/video files or links into the **Add a recording** box (or click it to pick
 files, or paste a link). Files upload into `input_dir` and are handled like dropped ones:
 they move to `.done/` or `.failed/` when finished. Behind a reverse proxy, raise its
-upload limit (nginx `client_max_body_size 0;`, Caddy has none by default).
+upload limit (nginx `client_max_body_size 0;`, Caddy has none by default). Links can
+come from any site the installed yt-dlp supports: the box names the well-known ones, and
+**Show all N supported sites** under it lists all of them with a filter (`GET /sources`).
 
 While a job runs, the list and its review page show what the worker is doing: each
 stage (get the audio, find the setlist, analyze, listen to the stage talk, place the

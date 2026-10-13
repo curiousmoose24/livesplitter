@@ -1,5 +1,6 @@
 """Task 10: job store, worker, watch folder, API and restart behavior."""
 
+import json
 import time
 from pathlib import Path
 
@@ -424,3 +425,36 @@ def test_a_file_submitted_through_the_api_is_not_taken_again_by_the_watcher(
     clock.t += 31
     assert watcher.scan_once() == []
     assert len(store.list()) == 1
+
+
+def test_saving_a_plan_does_not_drop_a_queued_rerun(client: TestClient) -> None:
+    job_id = client.post("/jobs", json={"source": "https://youtu.be/abc"}).json()["id"]
+    client.service.worker.run_once()
+    plan = client.get(f"/jobs/{job_id}").json()["plan"]
+    assert client.post(f"/jobs/{job_id}/rerun", json={}).json()["status"] == "queued"
+    r = client.post(f"/jobs/{job_id}/plan", json=plan)
+    assert r.status_code == 409 and "queued" in r.text
+    assert client.get(f"/jobs/{job_id}").json()["status"] == "queued"
+
+
+def test_the_job_log_follows_the_current_job(settings: Settings) -> None:
+    import logging
+
+    handler = joblog.JobLogHandler(settings.config_dir)
+    logger = logging.getLogger("tests.joblog")
+    logger.addHandler(handler)
+    logger.setLevel(logging.INFO)
+    try:
+        for job_id, text in [("a", "one"), ("b", "two"), ("a", "three")]:
+            with joblog.job_context(job_id):
+                logger.info(text)
+        logger.info("no job: nowhere")
+        path = joblog.log_path(settings.config_dir, "a")
+        assert [json.loads(x)["msg"] for x in path.read_text().splitlines()] == ["one", "three"]
+        path.unlink()  # the job was deleted, and its id comes back (it never does, but still)
+        with joblog.job_context("a"):
+            logger.info("four")
+        assert json.loads(path.read_text())["msg"] == "four"
+    finally:
+        logger.removeHandler(handler)
+        handler.close()

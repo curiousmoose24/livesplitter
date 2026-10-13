@@ -81,6 +81,7 @@ button {
 
 button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
 button:disabled { opacity: 0.5; cursor: default; }
+button.icon { display: inline-flex; align-items: center; justify-content: center; min-width: 40px; padding-inline: 10px; }
 button.danger { color: var(--low); }
 
 input, select {
@@ -140,6 +141,20 @@ table.jobs tr.clickable:hover { background: var(--chip); }
   cursor: pointer;
 }
 .drop:hover, .drop:focus-visible, .drop.over { border-color: var(--accent); background: var(--chip); }
+.sources { margin: 8px 0 12px; font-size: 0.9rem; }
+.sources summary { cursor: pointer; color: var(--muted); }
+.sources input { width: 100%; max-width: 320px; margin: 8px 0 4px; }
+.sources-list {
+  columns: 14em;
+  column-gap: 16px;
+  max-height: 320px;
+  overflow-y: auto;
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.85rem;
+}
+.sources-list li { break-inside: avoid; overflow-wrap: anywhere; padding: 1px 0; }
 .link-row { margin-top: 8px; }
 .link-row input { flex: 1 1 240px; }
 .uploads { list-style: none; margin: 8px 0 0; padding: 0; }

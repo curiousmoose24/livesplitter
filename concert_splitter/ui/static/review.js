@@ -403,7 +403,8 @@ function renderList() {
 // --- save / export / re-run ---------------------------------------------------------
 
 async function save() {
-  const problems = validate(plan, duration);
+  // the job's decoded length: the waveform's may not have loaded (or failed to)
+  const problems = validate(plan, job?.duration_s ?? (duration || undefined));
   if (problems.length) {
     say(problems.join("; "), true);
     return false;

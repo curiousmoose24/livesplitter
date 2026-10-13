@@ -524,3 +524,21 @@ def test_every_track_deleted_is_refused(tmp_path: Path) -> None:
     assert not (tmp_path / "library" / "The Band").exists() or not any(
         p for p in (tmp_path / "library" / "The Band").iterdir() if not p.name.startswith(".")
     )
+
+
+def test_a_deleted_track_is_not_encoded_at_all(tmp_path: Path) -> None:
+    cut = cutmod.CutPlan("exact", ".flac", 0, 48000, "flac", "flac")
+    outs = [tmp_path / "1.flac", None, tmp_path / "3.flac"]
+    cmd = cutmod.exact_cmd(tmp_path / "show.flac", cut, [7.3, 19.1], outs)
+    graph = cmd[cmd.index("-filter_complex") + 1]
+    assert "asplit=2[a0][a2]" in graph and "[o1]" not in graph
+    assert [c for c in cmd if c.endswith(".flac")][1:] == [str(outs[0]), str(outs[2])]
+    with pytest.raises(ValueError, match="no outputs"):
+        cutmod.exact_cmd(tmp_path / "show.flac", cut, [7.3], [None, None])
+
+
+def test_the_cue_sheet_marks_a_deleted_ending() -> None:
+    plan = _deleted(plan_for(30.0, CUTS, TITLES), 2)
+    cue = layout.cue_sheet(plan, layout.Album.from_priors(PRIORS), "show.flac", "Live")
+    assert cue.splitlines()[-1] == f"REM DELETED_FROM {layout.cue_time(19.1)}"
+    assert "TRACK 03" not in cue

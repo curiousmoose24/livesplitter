@@ -139,12 +139,11 @@ def _write_album(
     segs = plan.segments
     kept = exported(plan)
     number = {s.index: k for k, s in enumerate(kept, start=1)}
-    # Every segment is cut (one pass over the source, gapless); deleted ones are dropped.
+    # One pass over the source, cut at every segment (gapless); deleted ones aren't written.
     outputs = [
-        folder / (track_name(number[s.index], s.title, len(kept), cut.ext) if not s.skip
-                  else f".deleted-{s.index}{cut.ext}")
+        None if s.skip else folder / track_name(number[s.index], s.title, len(kept), cut.ext)
         for s in segs
-    ]  # fmt: skip
+    ]
     how = "stream copy, no re-encode" if cut.mode == "copy" else f"encoding to {cut.encoder}"
     progress.step(f"Cutting {len(kept)} tracks from the source ({how})")
     try:
@@ -152,10 +151,7 @@ def _write_album(
                          outputs, segs[-1].end_s)  # fmt: skip
     except IngestError as e:
         raise ExportError(f"cutting failed: {e}") from e
-    for s, out in zip(segs, outputs, strict=True):
-        if s.skip:
-            out.unlink(missing_ok=True)
-    names = [out.name for s, out in zip(segs, outputs, strict=True) if not s.skip]
+    names = [out.name for out in outputs if out is not None]
 
     cover = _cover(assets)
     mbids = mbid_for(plan)

@@ -72,9 +72,9 @@ def test_an_interview_becomes_banter_between_the_songs() -> None:
     signals = session()
     got = _plan(signals, align_around_talk(PRIORS, signals, DURATION_S, SETTINGS))
     kinds = [k for k, _, _ in got]
-    assert kinds == ["banter", "song", "song", "banter", "song", "banter", "song"]  # intro first
-    cuts = [start for _, start, _ in got[1:]]
-    assert cuts == pytest.approx([15.0, 227.0, 488.0, 1155.0, 1347.0, 1406.0], abs=3.5)
+    assert kinds == ["banter", "song", "song", "banter", "song", "banter", "song", "banter"]
+    cuts = [start for _, start, _ in got[1:]]  # intro, songs and talk, outro
+    assert cuts == pytest.approx([15.0, 227.0, 488.0, 1155.0, 1347.0, 1406.0, 1748.0], abs=3.5)
 
 
 def test_without_the_excision_the_cuts_land_inside_the_interview() -> None:
@@ -83,7 +83,7 @@ def test_without_the_excision_the_cuts_land_inside_the_interview() -> None:
     cuts = [b.time_s for b in align(PRIORS, signals, DURATION_S, SETTINGS)]
     assert any(500.0 < t < 1140.0 for t in cuts)
     kinds = [k for k, _, _ in _plan(signals, align(PRIORS, signals, DURATION_S, SETTINGS))]
-    assert kinds[1:].count("banter") < 2  # after the intro
+    assert kinds[1:-1].count("banter") < 2  # between the intro and the outro
 
 
 def test_an_interview_stays_with_the_song_under_to_previous() -> None:
@@ -92,7 +92,7 @@ def test_an_interview_stays_with_the_song_under_to_previous() -> None:
     boundaries = align_around_talk(PRIORS, signals, DURATION_S, settings)
     plan = sg.build_plan(JOB, PRIORS, signals, boundaries, DURATION_S, settings)
     got = [(s.kind, s.end_s) for s in plan.segments]
-    assert [k for k, _ in got] == ["banter"] + ["song"] * 4  # the spoken intro: its own
+    assert [k for k, _ in got] == ["banter", *["song"] * 4, "banter"]  # intro, outro: their own
     assert [e for _, e in got[1:4]] == pytest.approx([230.0, 1155.0, 1406.0], abs=3.5)
 
 
@@ -148,3 +148,42 @@ def test_a_count_in_or_applause_before_the_first_song_stays_with_it() -> None:
                              DURATION_S, SETTINGS), DURATION_S, SETTINGS)  # fmt: skip
         assert (plan.segments[0].kind, plan.segments[0].start_s) == ("song", 0.0), talk_s
         assert plan.segments[0].title == "Song 1"
+
+
+def test_a_spoken_outro_is_its_own_track() -> None:
+    """ "... live on KEXP. Thank you all so much": 33 s of talk after the last song."""
+    signals = session()
+    plan = sg.build_plan(JOB, PRIORS, signals, align_around_talk(PRIORS, signals, DURATION_S,
+                         SETTINGS), DURATION_S, SETTINGS)  # fmt: skip
+    last, outro = plan.segments[-2:]
+    assert (outro.kind, outro.title, last.title) == ("banter", "Outro", "Song 4")
+    assert 1748.0 - SETTINGS.snap_window_s <= outro.start_s <= 1748.0 + 0.1  # before a word
+    assert "music ends before a spoken outro" in plan.boundaries[-1].reasons
+
+
+def test_applause_after_the_last_song_stays_with_it() -> None:
+    signals = session()
+    sig = dict(signals.signals)
+    banter = sig["banter"].copy()
+    banter[_f(1748.0) :] = 0.0  # applause, no talk
+    sig["banter"] = banter
+    signals = SignalSet(signals=sig)
+    plan = sg.build_plan(JOB, PRIORS, signals, align_around_talk(PRIORS, signals, DURATION_S,
+                         SETTINGS), DURATION_S, SETTINGS)  # fmt: skip
+    assert (plan.segments[-1].kind, plan.segments[-1].end_s) == ("song", DURATION_S)
+
+
+def test_talk_that_began_before_the_last_cut_is_no_outro() -> None:
+    """The singer talks over the last song and on past its end: cuts stay in order."""
+    n = _f(400.0)
+    music, banter = np.zeros(n), np.zeros(n)
+    music[: _f(380.0)] = 1.0
+    banter[_f(250.0) : _f(395.0)] = 1.0
+    signals = SignalSet(signals={"music": music, "banter": banter, "rms_db": np.full(n, -20.0)})
+    edges = [sg.Edge(100.0, 0.9), sg.Edge(300.0, 0.9)]  # the last one inside that talk
+    edges, kinds = sg._trim_ends(edges, ["song"] * 3, sg.music_mask(signals), signals,
+                                 signals["rms_db"].astype(float), 400.0, SETTINGS,
+                                 sg.talk_mask(signals))  # fmt: skip
+    times = [e.time_s for e in edges]
+    assert times == sorted(times) and times[-1] > 300.0
+    assert kinds[-1] == "banter" and "music ends" in edges[-1].reasons

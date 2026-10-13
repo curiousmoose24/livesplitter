@@ -42,7 +42,8 @@ log = logging.getLogger(__name__)
 GAP_THRESHOLD = 0.5
 GAP_BRIDGE_S = 1.0  # dips in gap_score shorter than this don't split a gap
 EDGE_TAIL_MAX_S = 60.0  # longer music-less intros/outros become their own banter segment
-INTRO_MIN_TALK_S = 5.0  # ... and so does a spoken intro with this much talk ("You're listening to")
+INTRO_MIN_TALK_S = 5.0  # ... and so does a spoken intro or outro with this much talk
+OUTRO_LEAD_S = 1.0  # a spoken outro's cut: the quietest point this close before its first word
 MUSIC_THRESHOLD = 0.5
 MUSIC_SMOOTH_S = 3.0
 MUSIC_SUSTAIN_S = 10.0  # music "starts" where the next 10 s are mostly music
@@ -56,6 +57,7 @@ HINT_INTO_SONG_S = 5.0  # a hint's song: the one playing this long after the mus
 MIN_SPACING_S = 0.5  # cuts closer than this collapse into one
 BANTER_TITLE = "Banter"
 INTRO_TITLE = "Intro"  # banter before the first song
+OUTRO_TITLE = "Outro"  # ... and after the last one
 
 Kind = Literal["song", "banter"]
 
@@ -358,7 +360,8 @@ def _trim_ends(
 
     A spoken intro is its own segment however short (an announcer: "You're listening to
     KEXP ..."): ``INTRO_MIN_TALK_S`` of transcribed talk before the music. Less (a count-in
-    alone, applause, tuning) stays with the first song.
+    alone, applause, tuning) stays with the first song. The same goes for a spoken outro
+    after the music ("... live on KEXP. Thank you all so much"), and the last song.
     """
     hop = signals.frame_hop_s
     span = music_span(music, hop)
@@ -368,12 +371,18 @@ def _trim_ends(
     w = settings.snap_window_s
     prob = signals["music"] if "music" in signals else music.astype(np.float64)
 
-    def contrast(t: float) -> float:
-        """How clearly the music changes at ``t``: |mean before - mean after| over 10 s."""
-        i, k = round(t / hop), round(MUSIC_SUSTAIN_S / hop)
-        before = float(np.mean(prob[max(0, i - k) : i])) if i > 0 else 0.0
-        after = float(np.mean(prob[i : i + k])) if i < len(prob) else 0.0
+    spoke = talk.astype(np.float64) if talk is not None else None
+
+    def change(x: np.ndarray, i: int, k: int) -> float:
+        before = float(np.mean(x[max(0, i - k) : i])) if i > 0 else 0.0
+        after = float(np.mean(x[i : i + k])) if i < len(x) else 0.0
         return float(np.clip(abs(after - before), 0.0, 1.0))
+
+    def contrast(t: float) -> float:
+        """How clearly the music, or the talk, changes at ``t``: |mean before - mean after|
+        over 10 s. Talk counts too: an announcer stopping is as clear as the band starting."""
+        i, k = round(t / hop), round(MUSIC_SUSTAIN_S / hop)
+        return max(change(prob, i, k), change(spoke, i, k) if spoke is not None else 0.0)
 
     def spoken(a: float, b: float) -> bool:
         if talk is None:
@@ -396,14 +405,35 @@ def _trim_ends(
     # outro: the last segment is [last cut, duration)
     last = edges[-1].time_s if edges else 0.0
     if end <= last:  # no music after the last cut at all
-        if duration_s - last > EDGE_TAIL_MAX_S:
+        if duration_s - last > EDGE_TAIL_MAX_S or spoken(last, duration_s):
             kinds[-1] = "banter"
         elif edges:
             edges, kinds = edges[:-1], kinds[:-1]
-    elif duration_s - end > EDGE_TAIL_MAX_S:
-        t = round(snap(rms, end, min(duration_s, end + w), end, hop), 3)
-        edges, kinds = [*edges, Edge(t, contrast(t), ["music ends"], True)], [*kinds, "banter"]
+    elif duration_s - end > EDGE_TAIL_MAX_S or spoken(end, duration_s):
+        word = first_word(talk, end, hop) if spoken(end, duration_s) else None
+        # talk that began before the last cut (over the last song) has no outro to cut off
+        if word is not None and last + hop < word <= end + EDGE_TAIL_MAX_S:
+            # the applause stays with the song that earned it: cut just before the talk
+            t = round(snap(rms, max(last + hop, word - OUTRO_LEAD_S), word, word, hop), 3)
+            why = "music ends before a spoken outro"
+        else:
+            lo, hi = clear_of_talk(talk, end, min(duration_s, end + w), hop, after=False)
+            t = round(snap(rms, max(lo, last + hop), hi, end, hop), 3)
+            why = "music ends"
+        edges, kinds = [*edges, Edge(t, contrast(t), [why], True)], [*kinds, "banter"]
     return edges, kinds
+
+
+def first_word(talk: np.ndarray | None, t: float, hop: float) -> float | None:
+    """Where the talk running at ``t`` started, else the next talk after it."""
+    if talk is None:
+        return None
+    i = min(len(talk) - 1, max(0, round(t / hop)))
+    if talk[i]:
+        quiet = np.flatnonzero(~talk[: i + 1])
+        return float((quiet[-1] + 1 if len(quiet) else 0) * hop)
+    after = np.flatnonzero(talk[i:])
+    return float((i + after[0]) * hop) if len(after) else None
 
 
 # ---------------------------------------------------------------------------
@@ -475,7 +505,10 @@ def _segments(
     plans: list[tuple[str, float, list[str]]] = []  # title, confidence factor, reasons
     for i, kind in enumerate(kinds):
         if kind == "banter":
-            title = INTRO_TITLE if i == 0 and "song" in kinds else BANTER_TITLE
+            title = BANTER_TITLE
+            if "song" in kinds:  # before the first song / after the last one
+                title = INTRO_TITLE if i < kinds.index("song") else title
+                title = OUTRO_TITLE if i > len(kinds) - 1 - kinds[::-1].index("song") else title
             plans.append((title, 1.0, []))
             continue
         n_song += 1
