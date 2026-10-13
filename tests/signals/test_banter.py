@@ -5,10 +5,10 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from concert_splitter.config import FRAME_HOP_S, Settings
-from concert_splitter.models import AudioAssets, Priors, SetlistEntry, SignalSet
-from concert_splitter.signals import banter as bt
-from concert_splitter.signals.banter import Utterance, Word
+from livesplitter.config import FRAME_HOP_S, Settings
+from livesplitter.models import AudioAssets, Priors, SetlistEntry, SignalSet
+from livesplitter.signals import banter as bt
+from livesplitter.signals.banter import Utterance, Word
 
 HOP = FRAME_HOP_S
 

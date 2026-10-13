@@ -12,11 +12,11 @@ from mutagen.flac import FLAC
 from mutagen.id3 import ID3
 from mutagen.mp4 import MP4
 
-import concert_splitter.export as ex
-from concert_splitter.config import Settings
-from concert_splitter.export import cut as cutmod
-from concert_splitter.export import layout
-from concert_splitter.models import (
+import livesplitter.export as ex
+from livesplitter.config import Settings
+from livesplitter.export import cut as cutmod
+from livesplitter.export import layout
+from livesplitter.models import (
     AudioAssets,
     Priors,
     Segment,

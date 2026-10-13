@@ -3,7 +3,7 @@ requires = ["hatchling>=1.24"]
 build-backend = "hatchling.build"
 
 [project]
-name = "concert_splitter"
+name = "livesplitter"
 version = "0.1.0"
 description = "Split full concert recordings into individually tagged songs."
 readme = "README.md"
@@ -25,7 +25,7 @@ dependencies = [
 ]
 
 [project.scripts]
-cs = "concert_splitter.service.cli:app"
+cs = "livesplitter.service.cli:app"
 
 [project.optional-dependencies]
 # Banter detection (task 13). In the image; checked by `cs check` on the GTX 1080.
@@ -40,7 +40,7 @@ dev = [
 ]
 
 [tool.hatch.build.targets.wheel]
-packages = ["concert_splitter"]
+packages = ["livesplitter"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -61,9 +61,9 @@ target-version = "py311"
 select = ["E", "F", "W", "I", "UP", "B", "SIM", "RUF"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["concert_splitter"]
+known-first-party = ["livesplitter"]
 
 [tool.ruff.lint.per-file-ignores]
 # Setlist parsing matches en/em dashes and typographic quotes on purpose.
-"concert_splitter/priors/timestamps.py" = ["RUF001"]
+"livesplitter/priors/timestamps.py" = ["RUF001"]
 "tests/priors/test_timestamps.py" = ["RUF001"]

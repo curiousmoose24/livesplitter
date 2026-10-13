@@ -7,8 +7,8 @@ import numpy as np
 import pytest
 from mutagen.flac import FLAC
 
-from concert_splitter.export.cover import Crop, picture_area, square_cover
-from concert_splitter.export.tags import TrackTags, write_tags
+from livesplitter.export.cover import Crop, picture_area, square_cover
+from livesplitter.export.tags import TrackTags, write_tags
 from tests.synth import have_ffmpeg
 
 needs_ffmpeg = pytest.mark.skipif(not have_ffmpeg(), reason="ffmpeg not installed")

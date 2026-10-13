@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { keyStatusText } from "../../concert_splitter/ui/static/apikey.js";
+import { keyStatusText } from "../../livesplitter/ui/static/apikey.js";
 
 test("the status says where the key comes from, never the key", () => {
   assert.match(keyStatusText({ source: null, hint: null, check: null }), /No key/);

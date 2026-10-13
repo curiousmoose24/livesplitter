@@ -4,7 +4,7 @@
 Turn the boundaries from task 07 into a final, contiguous list of `Segment`s with clean cut points and titles. Then wrap it in a `SplitPlan`.
 
 ## Scope
-Put this in `concert_splitter/decide/segments.py`, with one entry point:
+Put this in `livesplitter/decide/segments.py`, with one entry point:
 
 ```
 build_plan(job, priors, signals, boundaries, duration_s, settings, hints=()) -> SplitPlan

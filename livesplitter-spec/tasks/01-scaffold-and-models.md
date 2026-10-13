@@ -5,10 +5,10 @@ Create the package skeleton, the shared data models every other task depends on,
 
 ## Scope
 1. `pyproject.toml`:
-   - package `concert_splitter`
+   - package `livesplitter`
    - pytest
    - ruff config
-2. `concert_splitter/models.py`, using pydantic v2 models:
+2. `livesplitter/models.py`, using pydantic v2 models:
    - `SourceKind` — an enum with the values `youtube`, `video_file`, `audio_file`.
    - `Job` — fields:
      - `id`
@@ -58,7 +58,7 @@ Create the package skeleton, the shared data models every other task depends on,
      - `priors: Priors`
      - `cover: CoverChoice | None` — the album art chosen in review: `"thumbnail"`, `"album"` (MusicBrainz / Cover Art Archive), `"file"` (uploaded) or `"none"`; None means the thumbnail if there is one (tasks 09, 11)
      - `talk: TalkMode` — `"separate"` (default: intro, banter and outro segments are tracks of their own) or `"in_songs"` (export makes each part of the song before it; an intro, of the song after it). The segments stay in the plan either way (tasks 09, 11)
-3. `concert_splitter/config.py`, a pydantic-settings `Settings` with env prefix `CS_`:
+3. `livesplitter/config.py`, a pydantic-settings `Settings` with env prefix `CS_`:
    - **Paths:** `input_dir`, `output_dir`, `config_dir`, `work_dir`, plus `output_root` (the folder the UI's output picker browses; defaults to `output_dir`)
    - **Timing:**
      - `FRAME_HOP_S = 0.1`
@@ -73,7 +73,7 @@ Create the package skeleton, the shared data models every other task depends on,
      - `musicbrainz_user_agent`
    - **Hardware:** `device: Literal["auto","cuda","cpu"] = "auto"`
 4. Empty subpackages matching the layout in `CLAUDE.md`, each with an `__init__.py`.
-5. Pipeline stub `concert_splitter/pipeline.py`:
+5. Pipeline stub `livesplitter/pipeline.py`:
    ```
    run(job) -> SplitPlan  # ingest → priors → signals → decide
    export(plan, assets, settings) -> list[Path]  # matches task 09

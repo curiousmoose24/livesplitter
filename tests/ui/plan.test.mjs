@@ -28,7 +28,7 @@ import {
   setlistTitles,
   splitAt,
   validate,
-} from "../../concert_splitter/ui/static/plan.js";
+} from "../../livesplitter/ui/static/plan.js";
 
 const DURATION = 600;
 

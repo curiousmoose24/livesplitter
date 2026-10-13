@@ -1,4 +1,4 @@
-# Concert Splitter — project context
+# livesplitter — project context
 
 A Docker container that takes a full concert recording and splits it into individual songs. It labels each song with metadata and exports the songs to a folder.
 
@@ -30,7 +30,7 @@ Finding where songs start and end is the hard part. Everything else is plumbing.
 
 ## Repo layout (target)
 ```
-concert_splitter/
+livesplitter/
   models.py        # shared dataclasses / pydantic models (task 01)
   config.py        # settings (task 01)
   ingest/          # task 02

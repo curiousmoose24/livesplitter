@@ -1,11 +1,11 @@
-# Concert Splitter. From this folder (~/docker/livesplitter): `docker compose up -d --build`.
+# livesplitter. From this folder (~/docker/livesplitter): `docker compose up -d --build`.
 services:
-  concert-splitter:
-    image: concert-splitter:latest
+  livesplitter:
+    image: livesplitter:latest
     build:
       context: .
       dockerfile: docker/Dockerfile
-    container_name: concert-splitter
+    container_name: livesplitter
     restart: unless-stopped
     environment:
       - PUID=1000
@@ -15,7 +15,7 @@ services:
       - CS_GAP_POLICY=separate_if_long  # talk of 45 s or more becomes its own Banter track
       - CS_UPDATE_YTDLP=true        # upgrade yt-dlp at every start
       - CS_SETLISTFM_API_KEY=${SETLISTFM_API_KEY:-}
-      - CS_MUSICBRAINZ_USER_AGENT=concert-splitter/0.1 ( you@example.com )
+      - CS_MUSICBRAINZ_USER_AGENT=livesplitter/0.1 ( you@example.com )
       - CS_INPUT_ROOT=/music        # the UI's "Default input folder" may also be under /music
       - CS_OUTPUT_ROOT=/music
       - CS_OUTPUT_DIR=/music/concert-staging  # until another folder is chosen in the UI

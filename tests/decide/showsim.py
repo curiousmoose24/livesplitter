@@ -11,8 +11,8 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from concert_splitter.config import FRAME_HOP_S
-from concert_splitter.models import SignalSet
+from livesplitter.config import FRAME_HOP_S
+from livesplitter.models import SignalSet
 
 HOP = FRAME_HOP_S
 

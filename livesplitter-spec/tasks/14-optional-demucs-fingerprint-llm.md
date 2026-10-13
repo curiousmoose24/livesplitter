@@ -25,12 +25,12 @@ Build these only if real-world accuracy after tasks 01–13 still falls short. E
 - Rate-limit requests and cache results.
 
 **Implementation notes (14c):**
-- `concert_splitter/signals/fingerprint.py`, run by `pipeline.analyze` after `build_plan` as the
+- `livesplitter/signals/fingerprint.py`, run by `pipeline.analyze` after `build_plan` as the
   `fingerprint` stage ("Identify the songs") when `fingerprint_enabled`. It changes only song
   segments' `confidence`, `reasons` and (for "unlabeled" ones) `title`; cuts are untouched.
 - Clips come from the analysis WAV (no re-encode). AcoustID is queried by POST so the API key
   and fingerprint stay out of URLs and logs; Shazam runs in `python -m
-  concert_splitter.signals.shazam_probe` with a timeout, because shazamio's native core can
+  livesplitter.signals.shazam_probe` with a timeout, because shazamio's native core can
   segfault (1.1.2 does on Python 3.14). A service that fails is skipped for the rest of the job.
 - Votes: weight = match score (Shazam: `fingerprint_shazam_score`), 0 below
   `fingerprint_min_score`, halved for an artist other than `priors.artist`. Agree:

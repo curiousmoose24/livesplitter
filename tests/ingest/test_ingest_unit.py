@@ -8,10 +8,10 @@ from typing import Any, ClassVar
 import pytest
 import yt_dlp
 
-from concert_splitter.config import Settings
-from concert_splitter.ingest import detect, ingest, local, tools, youtube
-from concert_splitter.ingest.tools import IngestError
-from concert_splitter.models import Job, SourceKind
+from livesplitter.config import Settings
+from livesplitter.ingest import detect, ingest, local, tools, youtube
+from livesplitter.ingest.tools import IngestError
+from livesplitter.models import Job, SourceKind
 
 
 def _audio(index: int, codec: str, **kw: Any) -> dict[str, Any]:
@@ -247,10 +247,8 @@ def test_ingest_audio_file_in_place(settings: Settings, monkeypatch: pytest.Monk
     src = settings.input_dir / "show.flac"
     src.write_bytes(b"original")
     rec = CmdRecorder()
-    monkeypatch.setattr("concert_splitter.ingest.run_cmd", rec)
-    monkeypatch.setattr(
-        "concert_splitter.ingest.probe", lambda _p: _info(_audio(0, "flac"), COVER_ART)
-    )
+    monkeypatch.setattr("livesplitter.ingest.run_cmd", rec)
+    monkeypatch.setattr("livesplitter.ingest.probe", lambda _p: _info(_audio(0, "flac"), COVER_ART))
 
     job = Job(source=str(src), kind=SourceKind.audio_file)
     assets = ingest(job, settings)
@@ -271,8 +269,8 @@ def test_ingest_failed_analysis_leaves_no_partial(
 ) -> None:
     src = tmp_path / "show.flac"
     src.write_bytes(b"x")
-    monkeypatch.setattr("concert_splitter.ingest.run_cmd", CmdRecorder(fail_when="pcm_s16le"))
-    monkeypatch.setattr("concert_splitter.ingest.probe", lambda _p: _info(_audio(0, "flac")))
+    monkeypatch.setattr("livesplitter.ingest.run_cmd", CmdRecorder(fail_when="pcm_s16le"))
+    monkeypatch.setattr("livesplitter.ingest.probe", lambda _p: _info(_audio(0, "flac")))
     job = Job(source=str(src), kind=SourceKind.audio_file)
     with pytest.raises(IngestError):
         ingest(job, settings)
@@ -381,8 +379,8 @@ def test_ingest_youtube(
     settings: Settings, fake_ydl: type[FakeYDL], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     rec = CmdRecorder()
-    monkeypatch.setattr("concert_splitter.ingest.run_cmd", rec)
-    monkeypatch.setattr("concert_splitter.ingest.probe", lambda _p: _info(_audio(0, "opus")))
+    monkeypatch.setattr("livesplitter.ingest.run_cmd", rec)
+    monkeypatch.setattr("livesplitter.ingest.probe", lambda _p: _info(_audio(0, "opus")))
     job = Job(source="https://youtu.be/x", kind=SourceKind.youtube)
     assets = ingest(job, settings)
     assert assets.source_audio == settings.work_dir / job.id / "source.webm"
@@ -397,10 +395,10 @@ def test_ingest_youtube_muxed_fallback_extracts_audio(
     probes = iter([_info(REAL_VIDEO, _audio(1, "aac")), _info(_audio(0, "aac"))])
     wav = _info(_audio(0, "pcm_s16le"))
     monkeypatch.setattr(
-        "concert_splitter.ingest.probe",
+        "livesplitter.ingest.probe",
         lambda p: wav if p.name == "analysis.wav" else next(probes),
     )
-    monkeypatch.setattr("concert_splitter.ingest.run_cmd", CmdRecorder())
+    monkeypatch.setattr("livesplitter.ingest.run_cmd", CmdRecorder())
     monkeypatch.setattr(local, "run_cmd", CmdRecorder())
     job = Job(source="https://youtu.be/x", kind=SourceKind.youtube)
     assets = ingest(job, settings)
@@ -416,7 +414,7 @@ def _audio_job(settings: Settings, monkeypatch: pytest.MonkeyPatch) -> tuple[Job
     src = settings.input_dir / "show.mp3"
     src.write_bytes(b"original")
     rec = CmdRecorder()
-    monkeypatch.setattr("concert_splitter.ingest.run_cmd", rec)
+    monkeypatch.setattr("livesplitter.ingest.run_cmd", rec)
     return Job(source=str(src), kind=SourceKind.audio_file), rec
 
 
@@ -426,7 +424,7 @@ def test_duration_comes_from_decoded_wav(
     # VBR MP3 without a Xing header: the container duration is a bitrate guess.
     job, _ = _audio_job(settings, monkeypatch)
     monkeypatch.setattr(
-        "concert_splitter.ingest.probe",
+        "livesplitter.ingest.probe",
         lambda p: (
             _info(_audio(0, "pcm_s16le"), duration="7203.5")
             if p.name == "analysis.wav"
@@ -438,7 +436,7 @@ def test_duration_comes_from_decoded_wav(
 
 def test_second_ingest_reuses_first(settings: Settings, monkeypatch: pytest.MonkeyPatch) -> None:
     job, rec = _audio_job(settings, monkeypatch)
-    monkeypatch.setattr("concert_splitter.ingest.probe", lambda _p: _info(_audio(0, "mp3")))
+    monkeypatch.setattr("livesplitter.ingest.probe", lambda _p: _info(_audio(0, "mp3")))
     first = ingest(job, settings)
     second = ingest(job, settings)
     assert second == first
@@ -449,7 +447,7 @@ def test_changed_source_is_ingested_again(
     settings: Settings, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     job, rec = _audio_job(settings, monkeypatch)
-    monkeypatch.setattr("concert_splitter.ingest.probe", lambda _p: _info(_audio(0, "mp3")))
+    monkeypatch.setattr("livesplitter.ingest.probe", lambda _p: _info(_audio(0, "mp3")))
     ingest(job, settings)
     Path(job.source).write_bytes(b"replaced with a different recording")
     ingest(job, settings)
@@ -460,7 +458,7 @@ def test_missing_work_files_are_ingested_again(
     settings: Settings, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     job, rec = _audio_job(settings, monkeypatch)
-    monkeypatch.setattr("concert_splitter.ingest.probe", lambda _p: _info(_audio(0, "mp3")))
+    monkeypatch.setattr("livesplitter.ingest.probe", lambda _p: _info(_audio(0, "mp3")))
     ingest(job, settings).analysis_wav.unlink()
     ingest(job, settings)
     assert len(rec.calls) == 2
@@ -472,8 +470,8 @@ def test_youtube_is_not_downloaded_twice(
     calls = []
     real = youtube.download
     monkeypatch.setattr(youtube, "download", lambda *a: calls.append(a) or real(*a))
-    monkeypatch.setattr("concert_splitter.ingest.run_cmd", CmdRecorder())
-    monkeypatch.setattr("concert_splitter.ingest.probe", lambda _p: _info(_audio(0, "opus")))
+    monkeypatch.setattr("livesplitter.ingest.run_cmd", CmdRecorder())
+    monkeypatch.setattr("livesplitter.ingest.probe", lambda _p: _info(_audio(0, "opus")))
     job = Job(source="https://youtu.be/x", kind=SourceKind.youtube)
     ingest(job, settings)
     ingest(job, settings)

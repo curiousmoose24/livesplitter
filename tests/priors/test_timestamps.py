@@ -8,9 +8,9 @@ from typing import Any
 
 import pytest
 
-from concert_splitter.config import Settings
-from concert_splitter.models import AudioAssets, Job, JobOverrides, SourceKind
-from concert_splitter.priors.timestamps import (
+from livesplitter.config import Settings
+from livesplitter.models import AudioAssets, Job, JobOverrides, SourceKind
+from livesplitter.priors.timestamps import (
     choose_candidate,
     clean_title,
     parse_setlist_block,

@@ -6,8 +6,8 @@ import pytest
 import torch
 from typer.testing import CliRunner
 
-from concert_splitter.service.cli import app
-from concert_splitter.signals import device as dev
+from livesplitter.service.cli import app
+from livesplitter.signals import device as dev
 
 runner = CliRunner()
 

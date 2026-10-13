@@ -7,13 +7,13 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from concert_splitter.config import Settings
-from concert_splitter.models import Job, JobStatus, Priors, SourceKind
-from concert_splitter.service import joblog
-from concert_splitter.service.api import Service, create_app
-from concert_splitter.service.store import JobRecord, JobStore
-from concert_splitter.service.watch import Watcher
-from concert_splitter.service.worker import Worker, confident_enough
+from livesplitter.config import Settings
+from livesplitter.models import Job, JobStatus, Priors, SourceKind
+from livesplitter.service import joblog
+from livesplitter.service.api import Service, create_app
+from livesplitter.service.store import JobRecord, JobStore
+from livesplitter.service.watch import Watcher
+from livesplitter.service.worker import Worker, confident_enough
 from tests.service.conftest import FakePipeline, media, plan_for
 from tests.synth import have_ffmpeg
 
@@ -58,7 +58,7 @@ def test_store_round_trip_and_queue_order(store: JobStore) -> None:
 def test_list_summaries_from_sql_match_the_records(store: JobStore) -> None:
     import datetime as dt
 
-    from concert_splitter.service.api import JobSummary
+    from livesplitter.service.api import JobSummary
 
     jobs = [_job(f"/i/{n}.flac") for n in range(4)]
     for job in jobs:
@@ -463,7 +463,7 @@ def test_the_job_log_follows_the_current_job(settings: Settings) -> None:
 def test_models_are_unloaded_when_the_queue_runs_empty(
     store: JobStore, settings: Settings, fake: FakePipeline, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from concert_splitter import pipeline
+    from livesplitter import pipeline
 
     released = []
     monkeypatch.setattr(pipeline, "release_models", lambda: released.append(store.count_pending()))
@@ -482,8 +482,8 @@ def test_models_are_unloaded_when_the_queue_runs_empty(
 def test_release_models_empties_the_model_caches(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from concert_splitter import pipeline
-    from concert_splitter.signals import events, panns
+    from livesplitter import pipeline
+    from livesplitter.signals import events, panns
 
     monkeypatch.setattr(panns, "ensure_weights", lambda d: d / "w.pth")
     monkeypatch.setattr(panns, "load_model", lambda w, device: object())
@@ -493,3 +493,27 @@ def test_release_models_empties_the_model_caches(
     assert events._load.cache_info().currsize == 1
     assert pipeline.release_models() is True
     assert events._load.cache_info().currsize == 0
+
+
+def test_deleting_a_job_removes_its_plan_json_from_the_album(
+    client: TestClient, store: JobStore, settings: Settings
+) -> None:
+    job_id = client.post("/jobs", json={"source": "https://youtu.be/abc"}).json()["id"]
+    client.service.worker.run_once()  # type: ignore[attr-defined]
+    album = settings.output_dir / "album"
+    album.mkdir()
+    (album / "01 - One.flac").write_bytes(b"")
+    plan = store.get(job_id).plan
+    (album / "plan.json").write_text(plan.model_dump_json())
+    store.update(job_id, album_dir=str(album))
+    assert client.delete(f"/jobs/{job_id}").status_code == 204
+    assert not (album / "plan.json").exists()
+    assert (album / "01 - One.flac").exists()  # the album stays
+
+    other = client.post("/jobs", json={"source": "https://youtu.be/def"}).json()["id"]
+    client.service.worker.run_once()  # type: ignore[attr-defined]
+    theirs = plan.model_copy(update={"job_id": "someone-else"})
+    (album / "plan.json").write_text(theirs.model_dump_json())  # another job's export there now
+    store.update(other, album_dir=str(album))
+    assert client.delete(f"/jobs/{other}").status_code == 204
+    assert (album / "plan.json").exists()  # not this job's: kept

@@ -8,10 +8,10 @@ from typing import Any
 import pytest
 import requests
 
-from concert_splitter.config import Settings
-from concert_splitter.models import AudioAssets, Job, JobOverrides, SourceKind
-from concert_splitter.priors.http import HttpClient, JsonCache, RateLimiter
-from concert_splitter.priors.online import (
+from livesplitter.config import Settings
+from livesplitter.models import AudioAssets, Job, JobOverrides, SourceKind
+from livesplitter.priors.http import HttpClient, JsonCache, RateLimiter
+from livesplitter.priors.online import (
     MUSICBRAINZ_RECORDING,
     SETLISTFM_SEARCH,
     build_priors,
@@ -221,7 +221,7 @@ def test_not_found_is_cached(settings: Settings) -> None:
 
 
 def test_cache_expires(settings: Settings, monkeypatch: pytest.MonkeyPatch) -> None:
-    import concert_splitter.priors.http as http_mod
+    import livesplitter.priors.http as http_mod
 
     session = FakeSession(setlists=_fixture("setlistfm/search_two_shows.json"))
     fetch_setlist(ARTIST, DATE, settings=settings, http=_client(session, settings))
@@ -426,7 +426,7 @@ def test_other_artists_from_substring_search_ignored(settings: Settings) -> None
 
 
 def _advance(monkeypatch: pytest.MonkeyPatch, days: float) -> None:
-    import concert_splitter.priors.http as http_mod
+    import livesplitter.priors.http as http_mod
 
     now = http_mod.time.time()
     monkeypatch.setattr(http_mod.time, "time", lambda: now + days * 24 * 3600)
@@ -455,6 +455,6 @@ def test_recent_show_setlists_expire_quickly(
 
 
 def test_default_client_shared_so_rate_limit_holds(settings: Settings) -> None:
-    from concert_splitter.priors.online import default_client
+    from livesplitter.priors.online import default_client
 
     assert default_client(settings) is default_client(settings.model_copy())

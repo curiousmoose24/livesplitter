@@ -8,11 +8,11 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
-from concert_splitter import pipeline, progress
-from concert_splitter.ingest.tools import IngestError, run_cmd, silencedetect_cmd
-from concert_splitter.log import stage_timer
-from concert_splitter.models import Job, JobStatus, SourceKind
-from concert_splitter.service.store import JobRecord, JobStore
+from livesplitter import pipeline, progress
+from livesplitter.ingest.tools import IngestError, run_cmd, silencedetect_cmd
+from livesplitter.log import stage_timer
+from livesplitter.models import Job, JobStatus, SourceKind
+from livesplitter.service.store import JobRecord, JobStore
 from tests.service.conftest import client, fake, settings, store  # noqa: F401
 from tests.synth import have_ffmpeg, write_wav
 

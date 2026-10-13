@@ -13,13 +13,13 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from concert_splitter import pipeline
-from concert_splitter.config import Settings
-from concert_splitter.decide.align import align
-from concert_splitter.decide.segments import build_plan
-from concert_splitter.models import AudioAssets, Job, Priors, SetlistEntry, SourceKind
-from concert_splitter.signals import panns
-from concert_splitter.signals.banter import banter_signals
+from livesplitter import pipeline
+from livesplitter.config import Settings
+from livesplitter.decide.align import align
+from livesplitter.decide.segments import build_plan
+from livesplitter.models import AudioAssets, Job, Priors, SetlistEntry, SourceKind
+from livesplitter.signals import panns
+from livesplitter.signals.banter import banter_signals
 from tests.synth import ANALYSIS_SR, FIXTURES, applause, decode, normalize, tone_music, write_wav
 
 MODELS_DIR = Path(os.environ.get("CS_TEST_MODELS_DIR", Path(__file__).parents[2] / ".models"))

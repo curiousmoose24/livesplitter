@@ -4,7 +4,7 @@
 Produce frame-level probabilities that tell the decision engine where the gaps between songs are. This is the most useful signal in the system.
 
 ## Scope
-Put this in `concert_splitter/signals/events.py`, with one entry point: `sound_event_signals(assets, settings) -> SignalSet`.
+Put this in `livesplitter/signals/events.py`, with one entry point: `sound_event_signals(assets, settings) -> SignalSet`.
 
 1. **Model:** use PANNs (`panns_inference`, CNN14) as the default. YAMNet or BEATs may sit behind the same interface as alternatives.
    - The model choice is a config value.

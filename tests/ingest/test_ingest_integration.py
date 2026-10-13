@@ -7,10 +7,10 @@ from pathlib import Path
 
 import pytest
 
-from concert_splitter.config import Settings
-from concert_splitter.ingest import detect_kind, ingest
-from concert_splitter.ingest.tools import probe
-from concert_splitter.models import Job, SourceKind
+from livesplitter.config import Settings
+from livesplitter.ingest import detect_kind, ingest
+from livesplitter.ingest.tools import probe
+from livesplitter.models import Job, SourceKind
 
 pytestmark = [
     pytest.mark.slow,

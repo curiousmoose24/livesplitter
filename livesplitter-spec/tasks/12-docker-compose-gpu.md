@@ -8,7 +8,7 @@ Put this in `docker/`.
 
 1. **Base image:** start from `nvidia/cuda:<12.x>-cudnn-runtime-ubuntu22.04`, or from `python:3.11-slim` plus the CUDA wheels.
    - **Pascal check, do this first:** the GTX 1080 is compute capability sm_61, and recent PyTorch CUDA builds have been dropping Pascal-era cards. Pin a torch and CUDA wheel combination that still ships sm_61 kernels.
-   - Verify this in the image with `torch.cuda.get_arch_list()`, and fail the build check if no kernels run on sm_61. Note from task 05: builds list `sm_60`, not `sm_61`, and sm_60 kernels run on sm_61 (same major version). torch 2.14.1+cu126 works on the GTX 1080. Use `concert_splitter.signals.device.cuda_problem()`, which applies that rule.
+   - Verify this in the image with `torch.cuda.get_arch_list()`, and fail the build check if no kernels run on sm_61. Note from task 05: builds list `sm_60`, not `sm_61`, and sm_60 kernels run on sm_61 (same major version). torch 2.14.1+cu126 works on the GTX 1080. Use `livesplitter.signals.device.cuda_problem()`, which applies that rule.
    - Do the same check for faster-whisper's CTranslate2 build. It is used in task 13.
 2. **System packages:** `ffmpeg` and `flac`.
    - Install yt-dlp with pip and upgrade it on container start (`CS_UPDATE_YTDLP=true`), because YouTube breaks old versions.
@@ -21,13 +21,13 @@ Put this in `docker/`.
 5. **Entrypoint:**
    - `cs serve` by default.
    - Health check against `GET /health`.
-6. **`compose.yml` example**, intended for `~/docker/concert-splitter/compose.yml`:
+6. **`compose.yml` example**, intended for `~/docker/livesplitter/compose.yml`:
    ```yaml
    services:
-     concert-splitter:
-       image: concert-splitter:latest
+     livesplitter:
+       image: livesplitter:latest
        build: .
-       container_name: concert-splitter
+       container_name: livesplitter
        restart: unless-stopped
        environment:
          - PUID=1000
@@ -36,7 +36,7 @@ Put this in `docker/`.
          - CS_DEVICE=auto
          - CS_GAP_POLICY=to_previous
          - CS_SETLISTFM_API_KEY=${SETLISTFM_API_KEY}
-         - CS_MUSICBRAINZ_USER_AGENT=concert-splitter/0.1 ( you@example.com )
+         - CS_MUSICBRAINZ_USER_AGENT=livesplitter/0.1 ( you@example.com )
        volumes:
          - ./config:/config
          - ./work:/work

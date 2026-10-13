@@ -5,9 +5,9 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from concert_splitter.config import FRAME_HOP_S, Settings
-from concert_splitter.models import AudioAssets, frame_count
-from concert_splitter.signals import structure as st
+from livesplitter.config import FRAME_HOP_S, Settings
+from livesplitter.models import AudioAssets, frame_count
+from livesplitter.signals import structure as st
 from tests.synth import ANALYSIS_SR, have_ffmpeg, tone_music, write_wav
 
 needs_ffmpeg = pytest.mark.skipif(not have_ffmpeg(), reason="ffmpeg not installed")

@@ -10,10 +10,10 @@ from typing import Any
 import numpy as np
 import pytest
 
-from concert_splitter.config import Settings
-from concert_splitter.models import AudioAssets, Priors, Segment, SetlistEntry, SplitPlan
-from concert_splitter.signals import fingerprint as fp
-from concert_splitter.signals.fingerprint import Match
+from livesplitter.config import Settings
+from livesplitter.models import AudioAssets, Priors, Segment, SetlistEntry, SplitPlan
+from livesplitter.signals import fingerprint as fp
+from livesplitter.signals.fingerprint import Match
 from tests.synth import have_ffmpeg, tone_music, write_wav
 
 
@@ -193,7 +193,7 @@ def test_the_shazam_probe_reports_a_missing_shazamio(tmp_path: Path) -> None:
         import shazamio  # noqa: F401
     except ImportError:
         proc = subprocess.run(
-            [sys.executable, "-m", "concert_splitter.signals.shazam_probe", "x.wav"],
+            [sys.executable, "-m", "livesplitter.signals.shazam_probe", "x.wav"],
             capture_output=True, text=True, check=False,
         )  # fmt: skip
         assert proc.returncode == 3 and "not installed" in proc.stderr

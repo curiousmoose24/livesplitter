@@ -6,7 +6,7 @@ Choose the song boundaries by aligning the priors (song count, order, expected l
 Treat this as an optimization problem. Do not use single-threshold rules such as "cut wherever applause > 0.7".
 
 ## Scope
-Put this in `concert_splitter/decide/align.py`, with one entry point:
+Put this in `livesplitter/decide/align.py`, with one entry point:
 
 ```
 align(priors, signals: SignalSet, duration_s, settings) -> list[Boundary]

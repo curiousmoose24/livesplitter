@@ -4,7 +4,7 @@
 Turn any `Job.source` into an `AudioAssets` object: one analysis WAV plus the untouched original audio stream, along with any source metadata.
 
 ## Scope
-Put this in `concert_splitter/ingest/`, with one entry point: `ingest(job, settings) -> AudioAssets`.
+Put this in `livesplitter/ingest/`, with one entry point: `ingest(job, settings) -> AudioAssets`.
 
 1. **Source detection:**
    - An `http(s)` URL → `youtube`. Any yt-dlp-supported URL is fine.

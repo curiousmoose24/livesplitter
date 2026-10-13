@@ -3,11 +3,11 @@
 import numpy as np
 import pytest
 
-from concert_splitter.config import FRAME_HOP_S, Settings
-from concert_splitter.decide import segments as sg
-from concert_splitter.decide.align import align
-from concert_splitter.decide.talk import STUB_S, Excision, align_around_talk, talk_blocks
-from concert_splitter.models import Boundary, Job, Priors, SetlistEntry, SignalSet, SourceKind
+from livesplitter.config import FRAME_HOP_S, Settings
+from livesplitter.decide import segments as sg
+from livesplitter.decide.align import align
+from livesplitter.decide.talk import STUB_S, Excision, align_around_talk, talk_blocks
+from livesplitter.models import Boundary, Job, Priors, SetlistEntry, SignalSet, SourceKind
 
 HOP = FRAME_HOP_S
 JOB = Job(source="https://youtu.be/x", kind=SourceKind.youtube)

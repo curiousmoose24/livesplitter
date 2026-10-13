@@ -4,7 +4,7 @@
 Use stage speech to sharpen the boundaries and recover song titles. This helps most when no setlist exists.
 
 ## Scope
-Put this in `concert_splitter/signals/banter.py`.
+Put this in `livesplitter/signals/banter.py`.
 
 1. **Choosing what to transcribe.** Transcribe only speech-heavy stretches: regions where task 05's `speech > 0.5` for at least 2 s, padded by 1 s on each side. Never run Whisper on the whole concert, because it is slow and hallucinates over music.
 2. **Transcription.**
@@ -33,7 +33,7 @@ Put this in `concert_splitter/signals/banter.py`.
 - Total Whisper time on a typical 2-hour show stays under 2 minutes on the GPU, because only short regions are transcribed.
 
 ## Implementation notes
-- **Module:** `concert_splitter/signals/banter.py`.
+- **Module:** `livesplitter/signals/banter.py`.
   - `banter_signals(assets, events, priors, settings) -> Banter(signals, hints)` runs after the signals stage, as its own `banter` stage in `pipeline.analyze`.
   - `build_plan(..., hints=())` takes the hints (task 08's interface gained the optional argument).
 - **Regions:** `speech > 0.5` for ≥ 2 s, padded by 1 s, overlaps merged.

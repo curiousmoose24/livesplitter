@@ -6,8 +6,8 @@ from typing import Any
 import numpy as np
 import pytest
 
-from concert_splitter.ingest.tools import IngestError
-from concert_splitter.signals import audio
+from livesplitter.ingest.tools import IngestError
+from livesplitter.signals import audio
 
 
 def test_pcm_chunks_reports_ffmpeg_failure(tmp_path: Path) -> None:

@@ -12,10 +12,10 @@ import pytest
 import torch
 from torch import nn
 
-from concert_splitter.config import Settings
-from concert_splitter.models import AudioAssets, frame_count
-from concert_splitter.signals import device as dev
-from concert_splitter.signals import events, panns
+from livesplitter.config import Settings
+from livesplitter.models import AudioAssets, frame_count
+from livesplitter.signals import device as dev
+from livesplitter.signals import events, panns
 from tests.synth import have_ffmpeg, tone_music, write_wav
 
 # --- log-mel -------------------------------------------------------------------------
@@ -287,7 +287,7 @@ def test_ensure_weights_rejects_corrupt_download(
 
 
 def test_signal_cache_key_changes_with_params(tmp_path: Path) -> None:
-    from concert_splitter.signals.cache import signal_cache_key
+    from livesplitter.signals.cache import signal_cache_key
 
     wav = write_wav(tmp_path / "a.wav", np.zeros(100))
     k1 = signal_cache_key(wav, model="m", hop_s=0.1)

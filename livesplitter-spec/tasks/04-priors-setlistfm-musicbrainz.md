@@ -4,7 +4,7 @@
 When task 03 can't produce complete timestamps, get the song order and count from setlist.fm, and get expected durations from MusicBrainz.
 
 ## Scope
-Put this in `concert_splitter/priors/online.py`.
+Put this in `livesplitter/priors/online.py`.
 
 1. **setlist.fm**
    - Client: `fetch_setlist(artist, date, venue=None, city=None) -> list[str] | None`

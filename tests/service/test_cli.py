@@ -7,11 +7,11 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
-from concert_splitter import pipeline
-from concert_splitter.config import Settings
-from concert_splitter.export import layout
-from concert_splitter.models import Priors
-from concert_splitter.service.cli import app, plan_from_cue
+from livesplitter import pipeline
+from livesplitter.config import Settings
+from livesplitter.export import layout
+from livesplitter.models import Priors
+from livesplitter.service.cli import app, plan_from_cue
 from tests.service.conftest import FakePipeline, media
 from tests.synth import have_ffmpeg
 
@@ -59,7 +59,7 @@ def test_split_auto_exports(env: Settings, fake: FakePipeline, monkeypatch,
 
 def test_split_uses_the_threshold_saved_in_the_ui(env: Settings, fake: FakePipeline,
                                                   monkeypatch) -> None:  # fmt: skip
-    from concert_splitter.service import prefs
+    from livesplitter.service import prefs
 
     monkeypatch.setattr(fake, "_check", lambda *_a: None)
     prefs.save(env, prefs.Prefs(auto_export_min_confidence=0.5))  # FakePipeline: 0.9
@@ -76,7 +76,7 @@ def test_split_rejects_a_bad_date(env: Settings) -> None:
 
 def _exported_album(env: Settings, tmp_path: Path) -> tuple[Path, Path]:
     """A real album exported from a real FLAC, like `cs split --auto` leaves it."""
-    import concert_splitter.export as ex
+    import livesplitter.export as ex
     from tests.export.test_export import CUTS, assets_for, plan_for, source
 
     src = source(env.input_dir, "show.flac", "-c:a", "flac")
@@ -171,9 +171,9 @@ def test_cue_gives_the_venue_also_from_older_exports(
 
 def test_resplit_uses_the_decoded_length_the_plan_was_made_on(env: Settings) -> None:
     """Container durations can be minutes off (VBR MP3): the job store has the real one."""
-    from concert_splitter.models import AudioAssets, Job, SourceKind
-    from concert_splitter.service.cli import _find_source
-    from concert_splitter.service.store import JobRecord, JobStore
+    from livesplitter.models import AudioAssets, Job, SourceKind
+    from livesplitter.service.cli import _find_source
+    from livesplitter.service.store import JobRecord, JobStore
 
     src = media(env.input_dir)
     assets = AudioAssets(analysis_wav=src, source_audio=src, source_codec="flac",
@@ -225,7 +225,7 @@ def test_resplit_of_a_copy_leaves_the_album_it_copies_alone(env: Settings,
 
 
 def test_resplit_exports_in_the_format_chosen_in_the_ui(env: Settings, tmp_path: Path) -> None:
-    from concert_splitter.service import prefs
+    from livesplitter.service import prefs
 
     album, src = _exported_album(env, tmp_path)
     prefs.save(env, prefs.Prefs(export_format="mp3"))
@@ -244,3 +244,20 @@ def test_resplit_keeps_the_albums_own_cover_choice(env: Settings, tmp_path: Path
     assert r.exit_code == 0, r.output
     assert json.loads((album / "plan.json").read_text())["cover"] == "none"
     assert not (album / "cover.jpg").exists()
+
+
+def test_resplit_puts_an_album_in_a_live_folder_back_there(env: Settings, tmp_path: Path) -> None:
+    import livesplitter.export as ex
+    from tests.export.test_export import CUTS, assets_for, plan_for, source
+
+    live = env.model_copy(update={"live_folder": True})
+    src = source(env.input_dir, "show.flac", "-c:a", "flac")
+    assets = assets_for(src, {"source": str(src), "title": "Show"})
+    album = ex.export(plan_for(assets.duration_s, CUTS, ["One", "Two", "Three"]), assets, live)[
+        0
+    ].parent
+    assert album.parent.name == "Live" and album.parent.parent.name == "The Band"
+    r = runner.invoke(app, ["resplit", str(album), "--source", str(src)])  # live_folder off here
+    assert r.exit_code == 0, r.output
+    assert sorted(p.name for p in album.glob("*.flac"))[0] == "01 - One.flac"  # replaced in place
+    assert sorted(p.name for p in album.parent.parent.iterdir()) == ["Live"]  # nothing beside it

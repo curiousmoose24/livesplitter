@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { format, kind, size } from "../../concert_splitter/ui/static/files.js";
+import { format, kind, size } from "../../livesplitter/ui/static/files.js";
 
 const file = (over) => ({ name: "a.flac", codec: "flac", has_video: false, sample_rate_hz: 44100,
   bit_depth: 16, channels: 2, ...over });

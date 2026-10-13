@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { matching, summary } from "../../concert_splitter/ui/static/sources.js";
+import { matching, summary } from "../../livesplitter/ui/static/sources.js";
 
 const SITES = ["archive.org video and audio", "Bandcamp", "mixcloud", "soundcloud", "twitch", "vimeo", "YouTube", "Zype"];
 

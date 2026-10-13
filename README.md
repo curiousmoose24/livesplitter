@@ -1,4 +1,4 @@
-# Concert Splitter
+# livesplitter
 
 Splits a full concert recording (audio file, video file or YouTube link) into
 individually tagged songs. See `livesplitter-spec/` for the design and task plan.
@@ -19,7 +19,7 @@ The sound-event model weights (~360 MB) download to `config_dir/models/` on firs
 The slow model test looks for them in `.models/` (gitignored) or `$CS_TEST_MODELS_DIR`:
 
 ```sh
-.venv/bin/python -c "from pathlib import Path; from concert_splitter.signals.panns import ensure_weights; ensure_weights(Path('.models'))"
+.venv/bin/python -c "from pathlib import Path; from livesplitter.signals.panns import ensure_weights; ensure_weights(Path('.models'))"
 ```
 
 ## Running it
@@ -144,8 +144,8 @@ Host requirements: the NVIDIA driver and `nvidia-container-toolkit`
 install -d -o 1000 -g 1000 /srv/music/concert-inbox /srv/music/concert-staging
 cd ~/docker/livesplitter && cp .env.example .env    # folders and API keys, see below
 docker compose up -d --build
-docker logs concert-splitter | grep '"compute"'   # "device": "cuda", "capability": "sm_61"
-docker exec concert-splitter cs check            # JSON report; exit 1 if the GPU is unusable
+docker logs livesplitter | grep '"compute"'   # "device": "cuda", "capability": "sm_61"
+docker exec livesplitter cs check            # JSON report; exit 1 if the GPU is unusable
 ```
 
 **setlist.fm API key:** shows whose recording carries no setlist are looked up on

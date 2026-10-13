@@ -7,9 +7,9 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from concert_splitter.config import FRAME_HOP_S, Settings
-from concert_splitter.decide import align as al
-from concert_splitter.models import AudioAssets, Boundary, Priors, SetlistEntry, SignalSet
+from livesplitter.config import FRAME_HOP_S, Settings
+from livesplitter.decide import align as al
+from livesplitter.models import AudioAssets, Boundary, Priors, SetlistEntry, SignalSet
 from tests.decide.showsim import Show, make_show
 from tests.synth import ANALYSIS_SR, have_ffmpeg, tone_music, write_wav
 
@@ -278,7 +278,7 @@ def test_weights_come_from_config() -> None:
 
 @pytest.mark.skipif(not have_ffmpeg(), reason="ffmpeg not installed")
 def test_segue_in_real_audio_through_structure_signals(tmp_path: Path) -> None:
-    from concert_splitter.signals.structure import structure_signals
+    from livesplitter.signals.structure import structure_signals
 
     sr = ANALYSIS_SR
     songs = [

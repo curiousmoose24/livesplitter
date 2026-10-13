@@ -6,10 +6,10 @@ import os
 import numpy as np
 import pytest
 
-from concert_splitter.config import FRAME_HOP_S, Settings
-from concert_splitter.decide import segments as sg
-from concert_splitter.models import Boundary, Job, Priors, SetlistEntry, SignalSet, SourceKind
-from concert_splitter.signals.banter import TitleHint
+from livesplitter.config import FRAME_HOP_S, Settings
+from livesplitter.decide import segments as sg
+from livesplitter.models import Boundary, Job, Priors, SetlistEntry, SignalSet, SourceKind
+from livesplitter.signals.banter import TitleHint
 
 HOP = FRAME_HOP_S
 # More seeds for a stress run: CS_PROP_SEEDS=10000 pytest -k random
@@ -243,7 +243,7 @@ def test_random_boundaries_always_give_a_contiguous_cover(seed: int) -> None:
 
 @pytest.mark.parametrize("seed", range(4))
 def test_aligned_show_becomes_titled_songs_cut_at_the_end_of_each_gap(seed: int) -> None:
-    from concert_splitter.decide.align import align
+    from livesplitter.decide.align import align
     from tests.decide.showsim import make_show
 
     rng = np.random.default_rng(seed)

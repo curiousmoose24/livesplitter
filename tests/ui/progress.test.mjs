@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { amount, stepText } from "../../concert_splitter/ui/static/progress.js";
+import { amount, stepText } from "../../livesplitter/ui/static/progress.js";
 
 const step = (over) => ({ text: "Doing it", elapsed_s: 10, done: null, total: null, unit: "", eta_s: null, ...over });
 

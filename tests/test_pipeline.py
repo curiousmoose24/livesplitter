@@ -4,10 +4,10 @@ from pathlib import Path
 
 import pytest
 
-from concert_splitter import pipeline
-from concert_splitter.config import Settings
-from concert_splitter.log import JsonFormatter
-from concert_splitter.models import AudioAssets, Job, Priors, SignalSet, SourceKind, SplitPlan
+from livesplitter import pipeline
+from livesplitter.config import Settings
+from livesplitter.log import JsonFormatter
+from livesplitter.models import AudioAssets, Job, Priors, SignalSet, SourceKind, SplitPlan
 
 
 def test_run_builds_a_plan(monkeypatch: pytest.MonkeyPatch) -> None:

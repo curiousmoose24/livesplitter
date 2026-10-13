@@ -2,10 +2,10 @@
 
 import datetime as dt
 
-from concert_splitter.config import Settings
-from concert_splitter.models import Priors, SetlistEntry
-from concert_splitter.priors import coverart
-from concert_splitter.priors.http import Response
+from livesplitter.config import Settings
+from livesplitter.models import Priors, SetlistEntry
+from livesplitter.priors import coverart
+from livesplitter.priors.http import Response
 
 SETTINGS = Settings()
 ARTIST = "The Band"

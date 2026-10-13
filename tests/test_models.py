@@ -5,8 +5,8 @@ import numpy as np
 import pytest
 from pydantic import BaseModel, ValidationError
 
-from concert_splitter.config import FRAME_HOP_S
-from concert_splitter.models import (
+from livesplitter.config import FRAME_HOP_S
+from livesplitter.models import (
     AudioAssets,
     Boundary,
     Job,

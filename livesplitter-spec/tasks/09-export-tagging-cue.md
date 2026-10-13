@@ -4,7 +4,7 @@
 Write the final tracks from the original audio stream, tag them, and lay them out so Navidrome can read them.
 
 ## Scope
-Put this in `concert_splitter/export/`, with one entry point: `export(plan, assets, settings) -> list[Path]`.
+Put this in `livesplitter/export/`, with one entry point: `export(plan, assets, settings) -> list[Path]`.
 
 1. **Cutting with ffmpeg, from `assets.source_audio`:**
    - FLAC sources: re-encode each segment to FLAC (lossless). Sample-accurate cuts need this.
@@ -76,3 +76,5 @@ This output may go into a beets-managed library. beets tends to re-match live tr
 - A plan with every track deleted is refused.
 
 **Addendum — talk in songs (`SplitPlan.talk == "in_songs"`):** `layout.track_groups` gives the segments each track is made of: in each run of kept segments that follow one another (a deleted one breaks a run, since a track is one stretch of audio), every song takes the talk after it, and the run's first song the talk before it; a run without a song keeps its talk as tracks of its own. `layout.as_exported` merges each group into one segment (the song's title and tags, the group's span) before cutting, tagging and the cue sheet, so the tracks stay gapless. `plan.json` keeps the plan as edited (all segments, `talk` included). `ui/static/plan.js` `trackGroups` mirrors the rule; `tests/talk_cases.json` holds the cases both test.
+
+**Addendum — live folder:** with `live_folder` (a UI setting, in the job list's Output folder section; off by default) albums go in `output_dir/<Artist>/<live_folder_name>/<album>` (`live_folder_name` defaults to "Live"; one valid folder name, else 422). `export.album_parent` builds the folder for export and the tracklist's folder view alike. `cs resplit` puts an album back in the folder it is in (`export(..., into=album_dir.parent)`), wherever that is. Turning it on or off doesn't move albums already exported; a re-export of one lands in the new place as a new album.

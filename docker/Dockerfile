@@ -1,5 +1,5 @@
-# Concert Splitter: one image, GPU (GTX 1080 / sm_61) with CPU fallback.
-# Build from the repo root:  docker build -f docker/Dockerfile -t concert-splitter .
+# livesplitter: one image, GPU (GTX 1080 / sm_61) with CPU fallback.
+# Build from the repo root:  docker build -f docker/Dockerfile -t livesplitter .
 
 ARG PYTHON_IMAGE=python:3.14.7-slim-trixie
 
@@ -41,7 +41,7 @@ COPY --from=build /opt/venv /opt/venv
 # The app on top: a small layer, the only one a code change rebuilds.
 ENV PIP_DISABLE_PIP_VERSION_CHECK=1 PIP_ROOT_USER_ACTION=ignore PIP_NO_CACHE_DIR=1
 COPY pyproject.toml README.md /src/
-COPY concert_splitter /src/concert_splitter
+COPY livesplitter /src/livesplitter
 RUN /opt/venv/bin/pip install --no-deps /src && rm -rf /src
 ARG REQUIRE_SM61=true
 RUN if [ "${REQUIRE_SM61}" = true ]; then /opt/venv/bin/cs check --build; fi

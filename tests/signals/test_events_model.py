@@ -2,7 +2,7 @@
 
 Needs the weights (~360 MB). They are looked up in ``$CS_TEST_MODELS_DIR`` or the
 repo's gitignored ``.models/``; the test is skipped when neither has them. Fetch with:
-``python -c "from pathlib import Path; from concert_splitter.signals.panns import
+``python -c "from pathlib import Path; from livesplitter.signals.panns import
 ensure_weights; ensure_weights(Path('.models'))"``.
 """
 
@@ -13,10 +13,10 @@ import numpy as np
 import pytest
 import torch
 
-from concert_splitter.config import Settings
-from concert_splitter.models import AudioAssets
-from concert_splitter.signals import panns
-from concert_splitter.signals.events import sound_event_signals
+from livesplitter.config import Settings
+from livesplitter.models import AudioAssets
+from livesplitter.signals import panns
+from livesplitter.signals.events import sound_event_signals
 from tests.synth import ANALYSIS_SR, applause, have_ffmpeg, tone_music, write_wav
 
 MODELS_DIR = Path(os.environ.get("CS_TEST_MODELS_DIR", Path(__file__).parents[2] / ".models"))

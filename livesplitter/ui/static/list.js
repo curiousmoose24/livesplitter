@@ -1,0 +1,663 @@
+// Job list, the "Add a recording" box and the settings.
+//
+// A job opens in place: clicking its row shows its review page (/review/<id>?embed) in a
+// row under it, one job at a time; clicking again closes it. #job=<id> in the address
+// keeps it open across a reload. The table is rebuilt as jobs change, but never the open
+// job's row: moving an iframe in the page reloads it (and loses its edits).
+
+import { setupAdd } from "./add.js";
+import { setupSetlistKey } from "./apikey.js";
+import { setupFolder } from "./folders.js";
+import { del, el, get, put, statusText } from "./api.js";
+import { copyText } from "./copy.js";
+import { clock } from "./plan.js";
+import { confidenceLevel } from "./plan.js";
+import { progressView } from "./progress.js";
+import { setupSources } from "./sources.js";
+import { createWave, handleKey } from "./wave.js";
+
+const POLL_MS = 4000;
+const POLL_BUSY_MS = 1500; // while a job runs, so its progress reads as live
+let anyRunning = false;
+let shownJson = null; // the jobs the table shows: rebuilt only when they change
+let lastJobs = [];
+let openId = jobInHash(); // the job shown in place
+let openRow = null; // its row with the review page in it
+let closingRow = null; // the previous one, while it slides shut
+const MIN_FRAME_PX = 200;
+const LOADING_PX = 240; // the height it opens to while its page loads
+const SLIDE_MS = 320; // as .review-wrap's transition (and a fallback when there's none)
+
+function jobInHash() {
+  return new URLSearchParams(location.hash.slice(1)).get("job");
+}
+
+const COPIED_MS = 2000; // how long "Link copied" shows
+const COPY_ICON =
+  '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" ' +
+  'stroke="currentColor" stroke-width="1.5"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/>' +
+  '<path d="M10.5 3.5v-1a1 1 0 0 0-1-1h-6a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h1"/></svg>';
+
+// "Link copied": a bubble floating above the button that was clicked. One for the page,
+// outside the table, so a rebuild meanwhile (a running job's progress) can't cut it short.
+const bubble = el("div", { class: "bubble", role: "status", "aria-live": "polite" });
+document.body.append(bubble);
+let bubbleTimer = null;
+
+function showBubble(anchor, text, error) {
+  bubble.textContent = text;
+  bubble.classList.toggle("error", error);
+  const r = anchor.getBoundingClientRect();
+  bubble.classList.add("shown");
+  const width = bubble.offsetWidth;
+  const left = Math.min(Math.max(8, r.left + r.width / 2 - width / 2),
+                        document.documentElement.clientWidth - width - 8); // prettier-ignore
+  bubble.style.left = `${left + window.scrollX}px`;
+  bubble.style.top = `${r.top + window.scrollY - bubble.offsetHeight - 8}px`;
+  clearTimeout(bubbleTimer);
+  bubbleTimer = setTimeout(() => bubble.classList.remove("shown"), COPIED_MS);
+}
+
+// The statuses the worker holds a job in: the API refuses to delete it then (409).
+const WORKING = new Set(["ingesting", "analyzing", "exporting"]);
+const TRASH_ICON =
+  '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" ' +
+  'stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">' +
+  '<path d="M2.5 4h11M6.5 4V2.5h3V4M4 4l.7 9.5h6.6L12 4M6.8 6.5v5M9.2 6.5v5"/></svg>';
+
+// Forget a job: its record and plan, its work folder (analysis, previews, downloads,
+// covers), its log, and the plan.json in its exported album. The album's tracks, cover and
+// cue sheet, and the original recording, stay (DELETE /jobs).
+async function deleteJob(job, row) {
+  const name = job.artist ? `${job.artist}${job.date ? ` (${job.date})` : ""}` : "this job";
+  const ok = confirm(
+    `Delete ${name}?\n\nIts plan, analysis files and log are removed, with the plan.json in its ` +
+      "exported album, and it leaves the job list. The album's tracks, cover and cue sheet, and the " +
+      "original recording, are kept.",
+  );
+  if (!ok) return;
+  try {
+    await del(`/jobs/${encodeURIComponent(job.id)}`);
+  } catch (e) {
+    alert(`Not deleted: ${e.message}`);
+    return;
+  }
+  if (openId === job.id) {
+    clearDock();
+    clearTracklist();
+    openId = null; // gone: no "unsaved changes" question
+    openRow = null;
+    history.replaceState(null, "", location.pathname + location.search);
+  }
+  row.classList.add("removing"); // fade out, then gone from the list
+  setTimeout(() => {
+    lastJobs = lastJobs.filter((j) => j.id !== job.id);
+    shownJson = null;
+    render(lastJobs);
+    refresh();
+  }, 200);
+}
+
+function trashButton(job) {
+  const running = WORKING.has(job.status); // queued or waiting: deletable; worked on: not
+  const button = el("button", {
+    type: "button", class: "icon trash",
+    title: running ? "Can't delete while the worker is on it" : "Delete this job",
+    "aria-label": "Delete this job", disabled: running,
+    onclick: (ev) => {
+      ev.stopPropagation(); // not the row's click: that opens the job
+      deleteJob(job, ev.currentTarget.closest("tr"));
+    },
+  }); // prettier-ignore
+  button.innerHTML = TRASH_ICON;
+  return button;
+}
+
+// The Link cell: a button that copies the job's link (a local file's path, for a file).
+function linkCell(job) {
+  const isUrl = /^https?:\/\//i.test(job.source);
+  const what = isUrl ? "Link" : "Path";
+  const button = el("button", {
+    type: "button", class: "icon copy", title: `Copy: ${job.source}`,
+    "aria-label": `Copy the ${what.toLowerCase()}`,
+    onclick: async (ev) => {
+      ev.stopPropagation(); // not the row's click: that opens the job
+      const ok = await copyText(job.source);
+      showBubble(ev.currentTarget ?? button, ok ? `${what} copied` : "Couldn't copy", !ok);
+    },
+  }); // prettier-ignore
+  button.innerHTML = COPY_ICON;
+  return el("td", { class: "link" }, button);
+}
+
+// --- a job opened in place ---------------------------------------------------------
+
+// The page's height follows its content (no scrollbar of its own).
+// The page's height follows its content (no scrollbar of its own); the drop-down around
+// it slides to that height (CSS transition on .review-wrap).
+function fit(frame, wrap) {
+  const doc = frame.contentDocument;
+  const main = doc?.querySelector("main");
+  if (!main) return;
+  const resize = () => {
+    const px = Math.max(MIN_FRAME_PX, Math.ceil(main.getBoundingClientRect().height));
+    frame.style.height = `${px}px`;
+    if (!wrap.classList.contains("closing")) wrap.style.height = `${px}px`;
+  };
+  new ResizeObserver(resize).observe(main);
+  resize();
+}
+
+// The job's cover art, blurred, behind its page: the page says which (its Cover art
+// menu, live) with a "cover" event on the iframe; null: none.
+function setBackdrop(backdrop, src) {
+  src = src ? new URL(src, location.href).href : null; // one spelling: no needless re-fade
+  if (backdrop.dataset.src === (src ?? "")) return;
+  backdrop.dataset.src = src ?? "";
+  backdrop.classList.remove("shown"); // fade out, then in with the new picture
+  if (!src) return;
+  const img = new Image();
+  img.onload = () => {
+    if (backdrop.dataset.src !== src) return; // changed again meanwhile
+    backdrop.style.backgroundImage = `url("${src}")`;
+    backdrop.classList.add("shown");
+  };
+  img.src = src;
+}
+
+// The job's saved cover, as its page will show it first (the same address, so the
+// browser has it already): fetched when the pointer comes onto the job's row, so the
+// background is there the moment the job opens.
+function coverChoice(job) {
+  return job?.cover ?? (job?.has_thumbnail ? "thumbnail" : "none");
+}
+
+function coverUrl(job) {
+  const choice = coverChoice(job);
+  return choice === "none" || !job?.n_segments ? null
+    : `/jobs/${encodeURIComponent(job.id)}/cover/${choice}.jpg?v=0`; // prettier-ignore
+}
+
+const preloaded = new Map(); // url → Image (kept: the browser keeps it decoded)
+const PRELOAD_JOBS = 20; // the first jobs' covers, fetched once the page is idle
+const idle = (fn) => (window.requestIdleCallback ? requestIdleCallback(fn, { timeout: 2000 }) : setTimeout(fn, 300));
+function preloadCover(job) {
+  const url = coverUrl(job);
+  if (!url || preloaded.has(url)) return;
+  const img = new Image();
+  img.decoding = "async";
+  img.src = url;
+  preloaded.set(url, img);
+}
+
+function reviewRow(id) {
+  if (openRow?.dataset.id === id) return openRow;
+  const job = lastJobs.find((j) => j.id === id);
+  const query = new URLSearchParams({ embed: "" });
+  if (coverUrl(job)) query.set("cover", coverChoice(job)); // its glass starts from it at once
+  const frame = el("iframe", { src: `/review/${encodeURIComponent(id)}?${query}`, class: "review-frame",
+                               title: "Review this job" }); // prettier-ignore
+  const backdrop = el("div", { class: "backdrop", "aria-hidden": "true" });
+  setBackdrop(backdrop, coverUrl(job)); // now, while it slides open (preloaded on hover)
+  const wrap = el("div", { class: "review-wrap" }, backdrop, frame);
+  frame.addEventListener("load", () => fit(frame, wrap));
+  frame.addEventListener("cover", (e) => setBackdrop(backdrop, e.detail));
+  frame.addEventListener("wave-wanted", (e) => mountDock(id, frame, e.detail));
+  frame.addEventListener("plan", (e) => showTracklist(id, e.detail));
+  openRow = el("tr", { class: "review-row", "data-id": id }, el("td", { colspan: 7 }, wrap));
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    if (!wrap.style.height) wrap.style.height = `${LOADING_PX}px`; // slide open while it loads
+  })); // prettier-ignore
+  return openRow;
+}
+
+// Slide the open row shut, then take it out (it stays in the table until then).
+function slideShut(row) {
+  const wrap = row.querySelector(".review-wrap");
+  closingRow = row;
+  wrap.style.height = `${wrap.getBoundingClientRect().height}px`;
+  wrap.classList.add("closing");
+  void wrap.offsetHeight; // from the current height
+  wrap.style.height = "0px";
+  const done = () => {
+    if (closingRow !== row) return;
+    closingRow = null;
+    render(lastJobs);
+  };
+  wrap.addEventListener("transitionend", (e) => e.propertyName === "height" && done(), { once: true });
+  setTimeout(done, SLIDE_MS + 100); // no transition (reduced motion): still goes
+}
+
+const openDirty = () => {
+  try {
+    return Boolean(openRow?.querySelector("iframe")?.contentWindow?.reviewIsDirty?.());
+  } catch {
+    return false;
+  }
+};
+
+// Close the open job (asking first if it has unsaved edits). False: it stays open.
+function closeJob() {
+  if (openId === null) return true;
+  if (openDirty() && !confirm("This job has unsaved changes. Close it and lose them?")) return false;
+  const row = openRow;
+  clearDock();
+  clearTracklist();
+  openId = null;
+  openRow = null;
+  history.replaceState(null, "", location.pathname + location.search);
+  if (row?.isConnected) slideShut(row);
+  render(lastJobs);
+  return true;
+}
+
+function toggleJob(id) {
+  if (openId === id) return closeJob();
+  if (!closeJob()) return false;
+  openId = id;
+  history.replaceState(null, "", `#job=${encodeURIComponent(id)}`);
+  render(lastJobs);
+  document.querySelector(`tr[data-job="${CSS.escape(id)}"]`)?.scrollIntoView({ block: "start", behavior: "smooth" });
+  return true;
+}
+
+// --- the tracklist: what the open job's export would write ---------------------------
+
+const TRACKLIST_WAIT_MS = 250; // after the last edit (a typed title: one request, not one per key)
+let tracklistFor = null; // the job it shows
+let tracklistPlan = null; // the plan it was asked for: asked again when a setting changes it
+let tracklistTimer = null;
+let tracklistAsked = 0; // answers that come back late are dropped
+
+function tracklistEmpty(text, folderText = text) {
+  document.getElementById("tracklist").replaceChildren(el("p", { class: "muted small" }, text));
+  document.getElementById("outfolder").replaceChildren(el("p", { class: "muted small" }, folderText));
+}
+
+function clearTracklist() {
+  tracklistFor = null;
+  clearTimeout(tracklistTimer);
+  tracklistAsked += 1;
+  tracklistEmpty("Open a job to see the tracks its export will write.",
+                 "Open a job to see where its export will go."); // prettier-ignore
+}
+
+function showTracklist(id, planJson) {
+  tracklistFor = id;
+  tracklistPlan = planJson;
+  clearTimeout(tracklistTimer);
+  tracklistTimer = setTimeout(async () => {
+    const asked = ++tracklistAsked;
+    let t;
+    try {
+      const res = await fetch(`/jobs/${encodeURIComponent(id)}/tracklist`, {
+        method: "POST", body: planJson, headers: { "Content-Type": "application/json" },
+      }); // prettier-ignore
+      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || res.statusText);
+      t = await res.json();
+    } catch (e) {
+      if (asked === tracklistAsked) tracklistEmpty(`Tracklist unavailable: ${e.message}`);
+      return;
+    }
+    if (asked !== tracklistAsked || tracklistFor !== id) return; // a newer edit, or closed
+    renderTracklist(t, lastJobs.find((j) => j.id === id));
+  }, TRACKLIST_WAIT_MS);
+}
+
+function renderTracklist(t, job) {
+  // the cover as now chosen (unsaved too): what the open row's background shows
+  const live = openRow?.querySelector(".backdrop")?.dataset.src;
+  const cover = live === undefined ? coverUrl(job) : live || null;
+  const meta = (label, value, cls = "") =>
+    value ? [el("dt", {}, label), el("dd", { class: cls, title: value }, value)] : [];
+  const head = el(
+    "div",
+    { class: "tl-album" },
+    cover ? el("img", { class: "tl-cover", src: cover, alt: "" }) : null,
+    el("dl", { class: "tl-meta" },
+       ...meta("Artist", t.artist), ...meta("Album", t.album), ...meta("Date", t.date),
+       ...meta("Genre", t.genre), ...meta("Format", t.ext.replace(".", "").toUpperCase()),
+       ...meta("Folder", t.folder, "tl-folder")), // prettier-ignore
+  );
+  const total = t.tracks.reduce((sum, x) => sum + (x.end_s - x.start_s), 0);
+  const rows = t.tracks.map((x) =>
+    el("tr", { title: x.file },
+       el("td", { class: "num" }, String(x.number)),
+       el("td", { class: "tl-title" }, x.title, x.talk ? el("span", { class: "chip joined" }, "talk") : null,
+          x.mbid ? el("span", { class: "tl-mb", title: `MusicBrainz recording ${x.mbid}` }, "MB") : null),
+       el("td", { class: "num muted" }, clock(x.start_s)),
+       el("td", { class: "num" }, clock(x.end_s - x.start_s))), // prettier-ignore
+  );
+  const table = el(
+    "table",
+    { class: "tl-tracks" },
+    el("thead", {}, el("tr", {}, el("th", { class: "num" }, "#"), el("th", {}, "Title"),
+                       el("th", { class: "num" }, "Start"), el("th", { class: "num" }, "Length"))), // prettier-ignore
+    el("tbody", {}, ...rows),
+    el("tfoot", {}, el("tr", {}, el("td", { colspan: 3, class: "muted" }, `${t.tracks.length} tracks`),
+                       el("td", { class: "num" }, clock(total)))), // prettier-ignore
+  );
+  document.getElementById("tracklist").replaceChildren(head, table);
+  renderFolder(t);
+}
+
+// Live albums in a folder of their own in the artist's (the Output folder section).
+function setupLiveFolder() {
+  const box = document.getElementById("live-folder");
+  const name = document.getElementById("live-folder-name");
+  const report = (text, error = false) => {
+    const m = document.getElementById("live-folder-message");
+    m.className = error ? "message small error" : "message small";
+    m.textContent = text;
+  };
+  const enable = () => (name.disabled = !box.checked); // (the tree below shows where it goes)
+  const show = (s) => {
+    box.checked = s.live_folder;
+    name.value = s.live_folder_name;
+    enable();
+  };
+  const save = async () => {
+    try {
+      const saved = await put("/settings", { live_folder: box.checked, live_folder_name: name.value });
+      show(saved);
+      report(tracklistFor ? "" : "Saved: it applies from the next export."); // the tree shows it
+      if (tracklistFor && tracklistPlan) showTracklist(tracklistFor, tracklistPlan); // its folder moved
+    } catch (e) {
+      report(e.message.replace(/^\d+: /, ""), true);
+      get("/settings").then(show).catch(() => {});
+    }
+  };
+  box.addEventListener("change", save);
+  name.addEventListener("change", save);
+  get("/settings").then(show).catch(() => {});
+}
+
+// The output folder as a tree: output_dir, the artist's folder, the album's, its files.
+const FOLDER_STATE = {
+  new: ["new", "a new folder"],
+  replace: ["replaced", "this job's earlier export, replaced by the next one"],
+  copy: ["copy", "the name is taken by another album: export adds \u201c (2)\u201d"],
+};
+function fileIcon(name) {
+  if (name.endsWith(".jpg") || name.endsWith(".png")) return "🖼";
+  if (name.endsWith(".cue") || name.endsWith(".json")) return "📄";
+  return "🎵";
+}
+
+function renderFolder(t) {
+  const root = t.output_dir.replace(/\/+$/, "");
+  const rest = t.folder.startsWith(`${root}/`) ? t.folder.slice(root.length + 1).split("/") : [t.folder];
+  const [stateLabel, stateTitle] = FOLDER_STATE[t.folder_state];
+  const line = (depth, icon, name, extra = null, cls = "") =>
+    el("li", { class: `tree-line ${cls}`, style: `--depth: ${depth}`, title: name },
+       el("span", { class: "tree-icon", "aria-hidden": "true" }, icon), el("span", { class: "tree-name" }, name), extra); // prettier-ignore
+  const items = [line(0, "📁", root, null, "tree-root")];
+  rest.forEach((name, k) => {
+    const last = k === rest.length - 1;
+    items.push(line(k + 1, "📁", name,
+      last ? el("span", { class: `chip tree-state ${t.folder_state}`, title: stateTitle }, stateLabel) : null)); // prettier-ignore
+  });
+  const depth = rest.length + 1;
+  for (const f of t.files) items.push(line(depth, fileIcon(f), f));
+  for (const f of t.leaving) {
+    items.push(line(depth, fileIcon(f), f, el("span", { class: "chip tree-state gone", title: "there now; the next export removes it" }, "goes"), "tree-gone")); // prettier-ignore
+  }
+  const copy = el("button", { type: "button", class: "icon copy", title: `Copy: ${t.folder}`, "aria-label": "Copy the folder's path",
+                              onclick: async (ev) => {
+                                const ok = await copyText(t.folder);
+                                showBubble(ev.currentTarget ?? copy, ok ? "Path copied" : "Couldn't copy", !ok);
+                              } }); // prettier-ignore
+  copy.innerHTML = COPY_ICON;
+  document.getElementById("outfolder").replaceChildren(
+    el("div", { class: "tree-head small muted" }, `${t.files.length} files`, copy),
+    el("ul", { class: "tree" }, ...items),
+  );
+}
+
+// --- the dock: the open job's waveform at the bottom of the page --------------------
+
+const DOCK_KEY = "list.dock-height"; // this browser's choice
+const DOCK_MIN_PX = 150;
+const DOCK_MAX = 0.7; // of the window's height
+let dock = null; // { id, wave, editor } of the job in it
+
+function dockEmpty(text) {
+  const body = document.getElementById("dock-body");
+  body.replaceChildren(el("p", { class: "dock-empty muted" }, text));
+}
+
+function clearDock() {
+  if (!dock) return;
+  const { wave, editor } = dock;
+  dock = null;
+  try {
+    editor.detachWave?.(); // its page may be gone already
+  } catch {
+    /* closed */
+  }
+  wave?.destroy();
+  document.getElementById("dock-title").textContent = "Waveform";
+  dockEmpty("Open a job to see and play its waveform here.");
+}
+
+// The open job's page asked for its waveform (it's ready for review).
+async function mountDock(id, frame, detail) {
+  clearDock();
+  const editor = frame.contentWindow?.reviewEditor;
+  if (!editor) return;
+  const mine = { id, wave: null, editor };
+  dock = mine;
+  const job = lastJobs.find((j) => j.id === id);
+  document.getElementById("dock-title").textContent =
+    [job?.artist, job?.date].filter(Boolean).join(" – ") || "Waveform";
+  dockEmpty("Loading the waveform…");
+  try {
+    const wave = await createWave(document.getElementById("dock-body"),
+                                  { jobId: detail.jobId, duration: detail.duration, editor }); // prettier-ignore
+    if (dock !== mine) return wave.destroy(); // closed or switched meanwhile
+    mine.wave = wave;
+    editor.attachWave(wave);
+  } catch (e) {
+    if (dock === mine) dockEmpty(`Waveform unavailable: ${e.message}`);
+  }
+}
+
+// The keyboard drives the docked waveform too (inside the job's row, its page does).
+document.addEventListener("keydown", (e) => {
+  if (!dock?.wave || e.target.closest?.("dialog")) return;
+  // a focused button, link or summary takes Space and Enter itself (Space must not also play)
+  if ((e.key === " " || e.key === "Enter") && e.target.closest?.("button, a, summary")) return;
+  try {
+    handleKey(e, dock.wave, dock.editor);
+  } catch {
+    clearDock(); // its page went away
+  }
+});
+
+function setDockHeight(px) {
+  const h = Math.round(Math.min(Math.max(px, DOCK_MIN_PX), window.innerHeight * DOCK_MAX));
+  document.getElementById("dock").style.height = `${h}px`;
+  return h;
+}
+
+function setupDock() {
+  const grip = document.getElementById("dock-grip");
+  try {
+    const saved = Number(localStorage.getItem(DOCK_KEY));
+    if (saved) setDockHeight(saved);
+  } catch {
+    /* storage blocked: the default height */
+  }
+  const save = (h) => {
+    try {
+      localStorage.setItem(DOCK_KEY, String(h));
+    } catch {
+      /* this page only */
+    }
+  };
+  grip.addEventListener("pointerdown", (e) => {
+    e.preventDefault();
+    grip.setPointerCapture(e.pointerId);
+    document.body.classList.add("resizing");
+    const move = (ev) => setDockHeight(window.innerHeight - ev.clientY);
+    const up = (ev) => {
+      save(setDockHeight(window.innerHeight - ev.clientY));
+      document.body.classList.remove("resizing");
+      grip.removeEventListener("pointermove", move);
+    };
+    grip.addEventListener("pointermove", move);
+    grip.addEventListener("pointerup", up, { once: true });
+  });
+  grip.addEventListener("keydown", (e) => {
+    const step = { ArrowUp: 20, ArrowDown: -20 }[e.key];
+    if (!step) return;
+    e.preventDefault();
+    save(setDockHeight(document.getElementById("dock").getBoundingClientRect().height + step));
+  });
+}
+
+window.addEventListener("hashchange", () => {
+  const id = jobInHash(); // e.g. an upload's "added" link
+  if (id && id !== openId) toggleJob(id);
+});
+window.addEventListener("beforeunload", (e) => {
+  if (openDirty()) e.preventDefault();
+});
+
+// --- the table ----------------------------------------------------------------------
+
+function rows(job) {
+  const main = row(job);
+  const out = [main];
+  if (job.progress) {
+    out.push(el("tr", { class: "clickable progress-row", onclick: () => toggleJob(job.id) },
+                el("td", { colspan: 7 }, progressView(job.progress)))); // prettier-ignore
+  }
+  if (job.id === openId) out.push(reviewRow(job.id));
+  else if (closingRow?.dataset.id === job.id) out.push(closingRow);
+  return out;
+}
+
+// Puts ``nodes`` in ``parent`` in order without ever detaching the open job's row.
+function reconcile(parent, nodes) {
+  const keep = new Set(nodes);
+  for (const child of [...parent.children]) if (!keep.has(child)) child.remove();
+  nodes.forEach((node, i) => {
+    if (parent.children[i] !== node) parent.insertBefore(node, parent.children[i] ?? null);
+  });
+}
+
+function render(jobs) {
+  if (openId !== null && !jobs.some((j) => j.id === openId) && jobs.length) {
+    clearDock();
+    clearTracklist();
+    openId = null; // deleted meanwhile
+    openRow = null;
+  }
+  reconcile(document.getElementById("jobs"), jobs.flatMap(rows));
+}
+
+function row(job) {
+  const toggle = () => toggleJob(job.id);
+  const isOpen = job.id === openId;
+  const conf = job.min_confidence;
+  const artist = el("a", { href: `/review/${job.id}`, class: "artist", title: "Open (Ctrl+click: on its own page)" },
+                    job.artist || "—"); // prettier-ignore
+  artist.addEventListener("click", (ev) => {
+    if (ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.button !== 0) {
+      ev.stopPropagation(); // a new tab: the browser's own way
+      return;
+    }
+    ev.preventDefault(); // the row's click toggles it
+  });
+  return el(
+    "tr",
+    { class: isOpen ? "clickable open" : "clickable", onclick: toggle, title: job.error || "",
+      onpointerenter: () => preloadCover(job), onfocusin: () => preloadCover(job),
+      "data-job": job.id, "aria-expanded": String(isOpen) }, // prettier-ignore
+    el("td", { class: "status" }, el("span", { class: "chevron", "aria-hidden": "true" }, "▸"),
+       el("span", { class: `chip status-${job.status}` }, statusText(job)), trashButton(job)), // prettier-ignore
+    el("td", {}, artist),
+    el("td", {}, job.date || "—"),
+    el("td", { class: "num" }, job.n_segments ? String(job.n_segments) : "—"),
+    el(
+      "td",
+      { class: "num" },
+      conf === null ? "—" : el("span", { class: `conf ${confidenceLevel(conf)}` }, conf.toFixed(2)),
+    ),
+    linkCell(job),
+    el("td", { class: "wide small muted" }, new Date(job.updated_at).toLocaleString()),
+  );
+}
+
+async function refresh() {
+  try {
+    const [jobs, health] = await Promise.all([get("/jobs"), get("/health")]);
+    lastJobs = jobs;
+    const json = JSON.stringify(jobs);
+    if (json !== shownJson) {
+      // (a rebuild under the pointer flickers and drops a click in progress)
+      const first = shownJson === null;
+      render(jobs);
+      shownJson = json;
+      if (first) idle(() => jobs.slice(0, PRELOAD_JOBS).forEach(preloadCover));
+      if (first && openId !== null) {
+        document.querySelector(`tr[data-job="${CSS.escape(openId)}"]`)?.scrollIntoView({ block: "start" });
+      }
+    }
+    anyRunning = jobs.some((j) => j.progress);
+    document.getElementById("empty").hidden = jobs.length > 0;
+    document.getElementById("health").textContent =
+      `${health.pending} pending` + (health.current ? " · working" : "") +
+      (health.worker === false ? " · worker stopped" : "");
+  } catch (e) {
+    document.getElementById("health").textContent = `offline (${e.message})`;
+  }
+}
+
+async function loop() {
+  await refresh();
+  setTimeout(loop, anyRunning ? POLL_BUSY_MS : POLL_MS); // cheap: one small query
+}
+
+async function loadSettings() {
+  const s = await get("/settings");
+  const v = s.auto_export_min_confidence;
+  document.getElementById("threshold").value = v === null ? "" : String(v);
+}
+
+document.getElementById("settings").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const msg = document.getElementById("settings-message");
+  const raw = document.getElementById("threshold").value.trim();
+  try {
+    const saved = await put("/settings", {
+      auto_export_min_confidence: raw === "" ? null : Number(raw),
+    });
+    const v = saved.auto_export_min_confidence;
+    msg.className = "message small";
+    msg.textContent =
+      v === null ? "Saved: every job waits for review." : `Saved: auto-export at ${v} and above.`;
+  } catch (e) {
+    msg.className = "message small error";
+    msg.textContent = e.message;
+  }
+});
+
+setupAdd(refresh);
+setupSources();
+setupSetlistKey();
+setupDock();
+document.getElementById("open-settings").addEventListener("click", () =>
+  document.getElementById("settings-dialog").showModal(),
+);
+const folderMessage = (text, error = false) => {
+  const m = document.getElementById("folders-message");
+  m.className = error ? "message small error" : "message small";
+  m.textContent = text;
+};
+setupFolder("input", "choose-input", "input-dir", folderMessage);
+setupFolder("output", "choose-output", "output-dir", folderMessage);
+setupLiveFolder();
+loop();
+loadSettings().catch(() => {});

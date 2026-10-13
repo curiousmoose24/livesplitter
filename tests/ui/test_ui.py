@@ -13,8 +13,8 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
-from concert_splitter.config import Settings
-from concert_splitter.models import (
+from livesplitter.config import Settings
+from livesplitter.models import (
     AudioAssets,
     Job,
     JobStatus,
@@ -22,12 +22,12 @@ from concert_splitter.models import (
     SetlistEntry,
     SourceKind,
 )
-from concert_splitter.service import prefs
-from concert_splitter.service.api import RerunRequest, Service, rerun_priors
-from concert_splitter.service.store import JobRecord, JobStore
-from concert_splitter.service.watch import move_processed
-from concert_splitter.service.worker import Worker
-from concert_splitter.ui import media
+from livesplitter.service import prefs
+from livesplitter.service.api import RerunRequest, Service, rerun_priors
+from livesplitter.service.store import JobRecord, JobStore
+from livesplitter.service.watch import move_processed
+from livesplitter.service.worker import Worker
+from livesplitter.ui import media
 from tests.service.conftest import FakePipeline, plan_for
 from tests.synth import have_ffmpeg, write_wav
 
@@ -86,7 +86,7 @@ def test_pages_and_scripts_are_served(client: TestClient) -> None:
         assert r.headers["cache-control"] == "no-cache", name
         assert client.get(f"/static/{name}", headers={"if-none-match": r.headers["etag"]}
                           ).status_code == 304  # fmt: skip
-    script = (ROOT / "concert_splitter/ui/static/wave.js").read_text()  # the waveform: both pages
+    script = (ROOT / "livesplitter/ui/static/wave.js").read_text()  # the waveform: both pages
     for imported in ("./vendor/wavesurfer-7.12.12/wavesurfer.esm.js",
                      "./vendor/wavesurfer-7.12.12/regions.esm.js"):  # fmt: skip
         assert imported in script
@@ -199,7 +199,7 @@ def test_rerun_priors_rebuild_the_setlist_from_edited_titles() -> None:
 
 def _record_analyze_calls(fake: FakePipeline, monkeypatch) -> list:
     """(job.overrides, priors) of each analyze call."""
-    from concert_splitter import pipeline
+    from livesplitter import pipeline
 
     seen = []
 
@@ -265,7 +265,7 @@ def test_a_rerun_job_from_the_watch_folder_stays_in_done(settings: Settings,
 @needs_ffmpeg
 def test_moving_a_processed_file_keeps_the_ingest_reusable(settings: Settings,
                                                            store: JobStore) -> None:  # fmt: skip
-    from concert_splitter.ingest import ingest
+    from livesplitter.ingest import ingest
 
     src = write_wav(settings.input_dir / "show.wav", np.zeros(22050))
     job = Job(source=str(src), kind=SourceKind.audio_file)
@@ -286,6 +286,7 @@ def test_threshold_setting_is_saved_and_used_by_the_worker(client: TestClient,
         "auto_export_min_confidence": None, "input_dir": str(settings.input_dir),
         "output_dir": str(settings.output_dir),
         "export_format": "original", "export_bitrate_kbps": None,
+        "live_folder": False, "live_folder_name": "Live",
         "setlistfm_api_key": {"source": None, "hint": None, "check": None},
     }  # fmt: skip
     r = client.put("/settings", json={"auto_export_min_confidence": 0.85})
@@ -391,7 +392,7 @@ def test_removing_the_ui_key_goes_back_to_the_environments(
 def test_the_key_check_reads_setlistfms_answer() -> None:
     import requests
 
-    from concert_splitter.priors import online
+    from livesplitter.priors import online
 
     class Answer:
         def __init__(self, status: int) -> None:
@@ -421,7 +422,7 @@ def test_the_key_check_reads_setlistfms_answer() -> None:
 def test_files_show_the_import_and_the_export(
     client: TestClient, store: JobStore, settings: Settings, tmp_path: Path
 ) -> None:
-    from concert_splitter.service import fileinfo
+    from livesplitter.service import fileinfo
 
     src = write_wav(settings.input_dir / "show.wav", np.zeros(22050 * 2))
     flac = tmp_path / "01 - One.flac"
@@ -530,7 +531,7 @@ def _library(tmp_path: Path) -> Settings:
 
 
 def test_choosing_the_input_folder(tmp_path: Path, store: JobStore) -> None:
-    from concert_splitter.service.watch import Watcher
+    from livesplitter.service.watch import Watcher
 
     s = _library(tmp_path)
     tmp_path = tmp_path / "lib"
@@ -642,8 +643,8 @@ def test_unreadable_settings_file_is_ignored(settings: Settings) -> None:
 @needs_ffmpeg
 def test_edited_plan_round_trips_into_the_export(client: TestClient, settings: Settings,
                                                  store: JobStore, monkeypatch) -> None:  # fmt: skip
-    from concert_splitter import pipeline
-    from concert_splitter.export import export as real_export
+    from livesplitter import pipeline
+    from livesplitter.export import export as real_export
     from tests.export.test_export import assets_for, probe_json, source
 
     monkeypatch.setattr(pipeline, "export", lambda plan, assets, s, replace=None:
@@ -711,7 +712,7 @@ def test_invalid_edited_plans_are_rejected(client: TestClient, store: JobStore,
 @pytest.mark.slow
 @needs_ffmpeg
 def test_reexport_after_the_old_album_was_deleted_uses_the_plain_name(tmp_path: Path) -> None:
-    from concert_splitter.export import export
+    from livesplitter.export import export
     from tests.export.test_export import assets_for, plan_for, source
 
     src = source(tmp_path, "show.flac", "-c:a", "flac", seconds=10.0)
@@ -725,7 +726,7 @@ def test_reexport_after_the_old_album_was_deleted_uses_the_plain_name(tmp_path: 
 
 
 def test_reexport_only_replaces_this_jobs_album(tmp_path: Path) -> None:
-    from concert_splitter.export import _same_album
+    from livesplitter.export import _same_album
 
     target = tmp_path / "Band" / "2024-05-17 - Hall"
     assert _same_album(target, target)
@@ -776,7 +777,7 @@ def test_browser_errors_reach_the_server_log(
     clicked = 'click on button.danger (row 3) "Delete"'
     report = {"kind": "error", "message": "boom", "stack": "at commit (review.js:97)",
               "page": "/review/x", "last_input": clicked}  # fmt: skip
-    with caplog.at_level(logging.WARNING, logger="concert_splitter.ui.routes"):
+    with caplog.at_level(logging.WARNING, logger="livesplitter.ui.routes"):
         assert client.post("/ui/errors", json=report).status_code == 204
     rec = next(r for r in caplog.records if r.getMessage() == "browser error")
     got = (rec.kind, rec.error, rec.last_input)  # type: ignore[attr-defined]
@@ -786,7 +787,7 @@ def test_browser_errors_reach_the_server_log(
 
 
 def test_sources_lists_the_sites_yt_dlp_supports(client: TestClient) -> None:
-    from concert_splitter.ingest.youtube import supported_sites
+    from livesplitter.ingest.youtube import supported_sites
 
     data = client.get("/sources").json()
     sites = data["sites"]
@@ -841,7 +842,7 @@ def test_cover_choices_upload_and_preview(client: TestClient, store: JobStore,
 def test_album_cover_lookup_is_kept_with_the_job(
     client: TestClient, store: JobStore, settings: Settings, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from concert_splitter.priors import coverart
+    from livesplitter.priors import coverart
 
     record = _analyzed(store, settings)
     url = f"/jobs/{record.id}"
@@ -920,3 +921,42 @@ def test_the_tracklist_is_what_export_would_write(client: TestClient, store: Job
     assert (
         client.get(f"/jobs/{record.id}").json()["plan"]["segments"][0]["title"] == "One"
     )  # not saved
+
+
+@needs_ffmpeg
+def test_the_output_folder_is_where_export_would_put_it(client: TestClient, store: JobStore,
+                                                        settings: Settings) -> None:  # fmt: skip
+    record = _analyzed(store, settings, seconds=100.0)
+    plan = client.get(f"/jobs/{record.id}").json()["plan"]
+    url = f"/jobs/{record.id}/tracklist"
+    t = client.post(url, json=plan).json()
+    assert t["folder_state"] == "new" and t["output_dir"] == str(settings.output_dir)
+    assert t["files"] == ["01 - One.flac", "02 - Two.flac", f"{Path(t['folder']).name}.cue",
+                          "plan.json"]  # no cover: none chosen, no thumbnail  # fmt: skip
+    taken = Path(t["folder"])
+    taken.mkdir(parents=True)  # another album already has the name
+    t = client.post(url, json=plan).json()
+    assert (t["folder_state"], t["folder"]) == ("copy", f"{taken} (2)")
+    (taken / "01 - Old.flac").write_bytes(b"")  # this job's export, as it was
+    store.update(record.id, album_dir=str(taken))
+    t = client.post(url, json=plan).json()
+    assert (t["folder_state"], t["folder"], t["leaving"]) == (
+        "replace",
+        str(taken),
+        ["01 - Old.flac"],
+    )
+
+
+def test_live_albums_can_have_a_folder_of_their_own(client: TestClient, settings: Settings) -> None:
+    r = client.put("/settings", json={"live_folder": True, "live_folder_name": "  Live Sets "})
+    assert r.status_code == 200 and (r.json()["live_folder"], r.json()["live_folder_name"]) == (
+        True, "Live Sets")  # fmt: skip
+    worker = client.service.worker.settings  # type: ignore[attr-defined]
+    from livesplitter.export import album_parent
+
+    assert album_parent(worker, "The Band") == settings.output_dir / "The Band" / "Live Sets"
+    for bad in ("a/b", ".hidden", "   ", "x:y"):
+        assert client.put("/settings", json={"live_folder_name": bad}).status_code == 422, bad
+    assert worker.live_folder_name == "Live Sets"
+    client.put("/settings", json={"live_folder": False})
+    assert album_parent(worker, "The Band") == settings.output_dir / "The Band"

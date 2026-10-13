@@ -8,9 +8,9 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
-from concert_splitter import pipeline
-from concert_splitter.config import Settings
-from concert_splitter.models import (
+from livesplitter import pipeline
+from livesplitter.config import Settings
+from livesplitter.models import (
     AudioAssets,
     Boundary,
     Job,
@@ -19,9 +19,9 @@ from concert_splitter.models import (
     Segment,
     SplitPlan,
 )
-from concert_splitter.service import joblog
-from concert_splitter.service.api import Service, create_app
-from concert_splitter.service.store import JobStore
+from livesplitter.service import joblog
+from livesplitter.service.api import Service, create_app
+from livesplitter.service.store import JobStore
 from tests.synth import write_wav
 
 

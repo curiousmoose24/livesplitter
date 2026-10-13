@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>livesplitter</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/report.js"></script>
+  <script type="module" src="/static/list.js"></script>
+</head>
+<body class="app">
+<header class="app-head">
+  <h1>livesplitter</h1>
+  <span id="health" class="muted small"></span>
+  <button id="open-settings" type="button" class="settings-button" title="Folders, auto-export, setlist.fm">⚙ Settings</button>
+</header>
+
+<div class="app-main">
+  <section class="pane jobs-pane">
+    <h2>Jobs</h2>
+    <table class="jobs">
+      <thead>
+        <tr>
+          <th>Status</th>
+          <th>Artist</th>
+          <th>Date</th>
+          <th class="num">Tracks</th>
+          <th class="num" title="the lowest confidence of any cut">Lowest Confidence</th>
+          <th>Link</th>
+          <th class="wide">Updated</th>
+        </tr>
+      </thead>
+      <tbody id="jobs"></tbody>
+    </table>
+    <p id="empty" class="muted" hidden>No jobs yet. Add a recording on the right, drop one into the input folder, or POST /jobs.</p>
+  </section>
+
+  <aside class="pane add-pane">
+    <h2>Add a recording</h2>
+    <label id="drop" class="drop" tabindex="0">
+      <input id="files" type="file" multiple hidden
+             accept="audio/*,video/*,.flac,.mkv,.opus,.wv,.ape,.m2ts,.mts,.ts">
+      <strong>Drop audio or video files, or links, here</strong>
+      <span class="muted small">or click to choose files</span>
+      <span id="sources-summary" class="muted small">Links from YouTube and the other sites yt-dlp supports</span>
+    </label>
+    <details id="sources" class="sources">
+      <summary>Show the supported sites</summary>
+      <input id="sources-filter" type="search" placeholder="Filter, e.g. bandcamp" aria-label="Filter sites">
+      <p id="sources-note" class="muted small"></p>
+      <ul id="sources-list" class="sources-list"></ul>
+    </details>
+    <form id="link" class="settings-row link-row">
+      <input id="url" type="url" placeholder="https://www.youtube.com/watch?v=…" aria-label="Link">
+      <button class="primary icon" type="submit" title="Add link" aria-label="Add link">
+        <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M8 2v12M2 8h12" stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none"/></svg>
+      </button>
+    </form>
+    <ul id="uploads" class="uploads"></ul>
+
+    <section class="tracklist" aria-labelledby="tracklist-title">
+      <h2 id="tracklist-title">Tracklist</h2>
+      <div id="tracklist"><p class="muted small">Open a job to see the tracks its export will write.</p></div>
+    </section>
+
+    <section class="tracklist" aria-labelledby="outfolder-title">
+      <h2 id="outfolder-title">Output folder</h2>
+      <div class="live-folder small">
+        <label title="Live albums in a folder of their own in the artist's folder, from the next export">
+          <input id="live-folder" type="checkbox"> Put live albums in</label>
+        <input id="live-folder-name" type="text" value="Live" aria-label="The live albums' folder name"
+               spellcheck="false" maxlength="100">
+        <span class="muted">in the artist's folder</span>
+      </div>
+      <p id="live-folder-message" class="message small"></p>
+      <div id="outfolder"><p class="muted small">Open a job to see where its export will go.</p></div>
+    </section>
+  </aside>
+</div>
+
+<!-- the open job's waveform and toolbar (wave.js), driven by its editor in its row -->
+<section id="dock" class="dock" aria-label="Waveform">
+  <div id="dock-grip" class="dock-grip" role="separator" aria-orientation="horizontal"
+       aria-label="Resize the waveform" title="Drag to resize" tabindex="0"></div>
+  <div id="dock-title" class="dock-title small muted">Waveform</div>
+  <div id="dock-body" class="dock-body">
+    <p class="dock-empty muted">Open a job to see and play its waveform here.</p>
+  </div>
+</section>
+
+<dialog id="settings-dialog" class="settings-dialog">
+  <div class="settings-body">
+    <div class="settings-head">
+      <h2>Settings</h2>
+      <form method="dialog"><button value="close" title="Close">✕</button></form>
+    </div>
+    <section class="panel">
+      <h2>Folders</h2>
+      <dl class="folders">
+        <dt>Default input folder</dt>
+        <dd>
+          <code id="input-dir">…</code>
+          <button id="choose-input" type="button">Change…</button>
+          <span class="muted small">Watched for new recordings; uploads land here too.</span>
+        </dd>
+        <dt>Default output folder</dt>
+        <dd>
+          <code id="output-dir">…</code>
+          <button id="choose-output" type="button">Change…</button>
+          <span class="muted small">Where exported albums go (a job's page can change it too).</span>
+        </dd>
+      </dl>
+      <p class="muted small">Only folders the container can reach are offered. To reach other folders on the
+        server, set <code>INBOX_DIR</code> and <code>MUSIC_DIR</code> in <code>.env</code> and restart it.</p>
+      <p id="folders-message" class="message small"></p>
+    </section>
+
+    <section class="panel">
+      <h2>Auto-export</h2>
+      <form id="settings" class="settings-row">
+        <label for="threshold">Export without review when every cut is at least</label>
+        <input id="threshold" type="number" min="0" max="1" step="0.05" placeholder="never">
+        <span class="muted small">confident (0–1; blank: always review)</span>
+        <button class="primary" type="submit">Save</button>
+      </form>
+      <p id="settings-message" class="message small"></p>
+    </section>
+
+    <section class="panel">
+      <h2>setlist.fm</h2>
+      <p class="muted small">
+        When a recording's title, description and chapters have no setlist, it is looked up on
+        setlist.fm by artist and date. That needs a free API key:
+        <a href="https://www.setlist.fm/settings/api" target="_blank" rel="noopener">get one here</a>.
+      </p>
+      <form id="setlistfm" class="settings-row key-row">
+        <label for="setlistfm-key">API key</label>
+        <input id="setlistfm-key" type="password" autocomplete="off" spellcheck="false"
+               placeholder="paste the key">
+        <button class="primary" type="submit">Save</button>
+        <button id="setlistfm-remove" type="button" hidden>Remove</button>
+      </form>
+      <p id="setlistfm-status" class="muted small"></p>
+      <p id="setlistfm-message" class="message small"></p>
+    </section>
+  </div>
+</dialog>
+  <dialog id="folder-picker" class="picker">
+    <form method="dialog" class="picker-body">
+      <h2 id="picker-title">Choose output location</h2>
+      <div class="picker-path">
+        <button id="picker-up" type="button" title="Up one folder">↑</button>
+        <code id="picker-path"></code>
+      </div>
+      <ul id="picker-folders" class="picker-folders"></ul>
+      <div class="settings-row picker-new">
+        <input id="picker-name" placeholder="New folder name" aria-label="New folder name">
+        <button id="picker-create" type="button">Create folder</button>
+      </div>
+      <p id="picker-message" class="message small"></p>
+      <div class="actions picker-actions">
+        <button value="cancel">Cancel</button>
+        <button id="picker-use" class="primary" type="button">Use this folder</button>
+      </div>
+    </form>
+  </dialog>
+</body>
+</html>

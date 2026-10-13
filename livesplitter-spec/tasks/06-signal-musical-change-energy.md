@@ -4,7 +4,7 @@
 Catch boundaries that have no applause, such as songs that run straight into each other or segues. Use structural novelty plus tempo, key and loudness changes.
 
 ## Scope
-Put this in `concert_splitter/signals/structure.py`, with one entry point: `structure_signals(assets, settings) -> SignalSet`. Every output goes on the shared 0.1 s grid.
+Put this in `livesplitter/signals/structure.py`, with one entry point: `structure_signals(assets, settings) -> SignalSet`. Every output goes on the shared 0.1 s grid.
 
 1. **Features:** compute chroma (CQT) and MFCC with librosa, then beat-synchronize or average them into 0.5 s blocks.
 2. **Novelty**

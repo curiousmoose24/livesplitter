@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from concert_splitter.config import FRAME_HOP_S, Settings
+from livesplitter.config import FRAME_HOP_S, Settings
 
 
 def test_defaults() -> None:
