@@ -259,6 +259,7 @@ test("the cover choice is an edit of its own", () => {
   assert.equal(q.cover, "album");
   assert.equal(p.cover, undefined); // not mutated
   assert.equal(setCover(q, "album"), q); // the same choice: no new plan, no undo step
+  assert.equal(setCover(p, "thumbnail_wide").cover, "thumbnail_wide");
   assert.throws(() => setCover(p, "poster"), RangeError);
   assert.deepEqual(validate(q, DURATION), []);
 });

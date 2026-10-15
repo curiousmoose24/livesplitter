@@ -893,6 +893,8 @@ def test_a_squared_cover_is_made_once_and_again_when_its_picture_changes(tmp_pat
     assert media.cover_preview(pic, tmp_path, "thumbnail").stat().st_mtime_ns == first  # kept
     os.utime(pic, ns=(first + 10**9, first + 10**9))  # the picture changed
     assert media.cover_preview(pic, tmp_path, "thumbnail").stat().st_mtime_ns > first
+    wide = media.cover_preview(pic, tmp_path, "thumbnail_wide")  # its own shape: kept 64x36
+    assert wide.name == "cover-preview-thumbnail_wide.jpg" and wide.read_bytes() == pic.read_bytes()
 
 
 def test_job_summaries_carry_the_cover_choice(client: TestClient, store: JobStore,

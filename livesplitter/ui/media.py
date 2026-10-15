@@ -125,15 +125,16 @@ def peaks_gz(assets: AudioAssets, folder: Path) -> bytes:
 
 
 def cover_preview(source: Path, folder: Path, which: str) -> Path:
-    """``source`` squared as export embeds it (bars trimmed, padded), kept in ``folder``
-    and made again only when ``source`` changes (ffmpeg takes a moment)."""
-    from livesplitter.export.cover import square_cover
+    """``source`` as export embeds it (bars trimmed, padded square; ``thumbnail_wide``:
+    not padded), kept in ``folder`` and made again only when ``source`` changes (ffmpeg
+    takes a moment)."""
+    from livesplitter.export.cover import make_cover
 
     made = folder / f"{COVER_PREVIEW}-{which}.jpg"
     with _lock_for(made):
         if not made.is_file() or made.stat().st_mtime_ns < source.stat().st_mtime_ns:
             tmp = made.with_name(f"{made.name}.part")
-            tmp.write_bytes(square_cover(source).data)
+            tmp.write_bytes(make_cover(source, square=which != "thumbnail_wide").data)
             tmp.replace(made)
     return made
 

@@ -21,7 +21,7 @@ from pathlib import Path
 
 from livesplitter import progress
 from livesplitter.config import Settings
-from livesplitter.export.cover import Cover, square_cover
+from livesplitter.export.cover import Cover, make_cover
 from livesplitter.export.cut import CutPlan, cut_tracks, plan_cut
 from livesplitter.export.layout import (
     UNKNOWN_ARTIST,
@@ -236,12 +236,12 @@ def cover_source(plan: SplitPlan, assets: AudioAssets) -> Path | None:
 
 def _cover(plan: SplitPlan, assets: AudioAssets) -> Cover | None:
     """The chosen cover art (default: the source's thumbnail, YouTube's converted to JPEG
-    at download) as square album art, if there is one."""
+    at download) as square album art (``"thumbnail_wide"``: as wide as it is), if any."""
     path = cover_source(plan, assets)
     if path is None:
         return None
     try:
-        return square_cover(path)
+        return make_cover(path, square=plan.cover != "thumbnail_wide")
     except OSError:
         log.warning("cover art unreadable, no cover art", extra={"path": str(path)})
         return None

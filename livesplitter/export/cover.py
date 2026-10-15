@@ -1,5 +1,6 @@
 """Album art (the source's thumbnail, an album cover, an upload): black bars trimmed,
-padded to a square, as JPEG.
+padded to a square, as JPEG. Or, the thumbnail as it is wide (``"thumbnail_wide"``): bars
+trimmed, not padded.
 
 YouTube thumbnails are 16:9, often with the video's own letterbox or pillarbox bars
 baked in. Players show album art square and crop the middle, which on a stage shot cuts
@@ -86,6 +87,13 @@ def _ffmpeg(*args: str) -> bytes:
 def square_cover(path: Path) -> Cover:
     """The image at ``path`` as square album art. If it can't be read as an image, its
     bytes as they are (the export embeds them as before)."""
+    return make_cover(path, square=True)
+
+
+def make_cover(path: Path, *, square: bool) -> Cover:
+    """The image at ``path`` as album art: its black bars trimmed and, if ``square``, padded
+    to a square (else its own shape, e.g. a thumbnail's 16:9). If it can't be read as an
+    image, its bytes as they are (the export embeds them as before)."""
     data = path.read_bytes()
     try:
         stream = next(s for s in probe(path)["streams"] if s.get("codec_type") == "video")
@@ -97,21 +105,22 @@ def square_cover(path: Path) -> Cover:
         return Cover(data, 0, 0)
 
     area = picture_area(gray)
-    side = max(area.width, area.height)
-    if area == Crop(0, 0, w, h) and w == h and data.startswith(JPEG_MAGIC):
-        return Cover(data, w, h)  # a square JPEG already: kept as it is
-    vf = (
-        f"crop={area.width}:{area.height}:{area.x}:{area.y},"
-        f"pad={side}:{side}:(ow-iw)/2:(oh-ih)/2:color=black"
-    )
+    whole = area == Crop(0, 0, w, h)
+    if whole and (w == h or not square) and data.startswith(JPEG_MAGIC):
+        return Cover(data, w, h)  # nothing to trim or pad, a JPEG already: kept as it is
+    out_w, out_h = (max(area.width, area.height),) * 2 if square else (area.width, area.height)
+    vf = f"crop={area.width}:{area.height}:{area.x}:{area.y}"
+    if square:
+        vf += f",pad={out_w}:{out_h}:(ow-iw)/2:(oh-ih)/2:color=black"
     try:
         out = _ffmpeg("-i", str(path), "-vf", vf, "-frames:v", "1",
                       "-q:v", str(JPEG_QUALITY), "-f", "mjpeg", "-")  # fmt: skip
     except IngestError as e:
-        log.warning("cover not squared, used as is", extra={"error": str(e)})
+        log.warning("cover not made, used as is", extra={"error": str(e)})
         return Cover(data, w, h)
     log.info(
-        "cover squared",
-        extra={"size": [w, h], "picture": [area.x, area.y, area.width, area.height], "side": side},
-    )
-    return Cover(out, side, side)
+        "cover squared" if square else "cover trimmed",
+        extra={"size": [w, h], "picture": [area.x, area.y, area.width, area.height],
+               "out": [out_w, out_h]},
+    )  # fmt: skip
+    return Cover(out, out_w, out_h)

@@ -200,7 +200,10 @@ function reviewRow(id) {
   const backdrop = el("div", { class: "backdrop", "aria-hidden": "true" });
   setBackdrop(backdrop, coverUrl(job)); // now, while it slides open (preloaded on hover)
   const wrap = el("div", { class: "review-wrap" }, backdrop, frame);
-  frame.addEventListener("load", () => fit(frame, wrap));
+  frame.addEventListener("load", () => {
+    fit(frame, wrap);
+    frame.classList.add("shown"); // fades in over the slide
+  });
   frame.addEventListener("cover", (e) => setBackdrop(backdrop, e.detail));
   frame.addEventListener("wave-wanted", (e) => mountDock(id, frame, e.detail));
   frame.addEventListener("plan", (e) => showTracklist(id, e.detail));
@@ -313,7 +316,8 @@ function renderTracklist(t, job) {
   const head = el(
     "div",
     { class: "tl-album" },
-    cover ? el("img", { class: "tl-cover", src: cover, alt: "" }) : null,
+    cover ? el("img", { class: cover.includes("/thumbnail_wide.jpg") ? "tl-cover wide" : "tl-cover",
+                        src: cover, alt: "" }) : null, // prettier-ignore
     el("dl", { class: "tl-meta" },
        ...meta("Artist", t.artist), ...meta("Album", t.album), ...meta("Date", t.date),
        ...meta("Genre", t.genre), ...meta("Format", t.ext.replace(".", "").toUpperCase()),
@@ -426,6 +430,27 @@ function dockEmpty(text) {
   body.replaceChildren(el("p", { class: "dock-empty muted" }, text));
 }
 
+// What the dock shows changes with a fade: the old fades out, ``change`` swaps it, the
+// new fades in. One change at a time, in order (a job closed while the next one opens).
+const FADE_MS = 200; // as .dock-fade's transition
+const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
+let dockSwap = Promise.resolve();
+function swapDock(change) {
+  const parts = [document.getElementById("dock-title"), document.getElementById("dock-body")];
+  dockSwap = dockSwap.then(() => new Promise((resolve) => {
+    parts.forEach((p) => p.classList.add("dock-faded"));
+    setTimeout(() => {
+      try {
+        change();
+      } finally {
+        parts.forEach((p) => p.classList.remove("dock-faded"));
+        resolve();
+      }
+    }, reducedMotion.matches ? 0 : FADE_MS);
+  })); // prettier-ignore
+  return dockSwap;
+}
+
 function clearDock() {
   if (!dock) return;
   const { wave, editor } = dock;
@@ -435,12 +460,18 @@ function clearDock() {
   } catch {
     /* closed */
   }
-  wave?.destroy();
-  document.getElementById("dock-title").textContent = "Waveform";
-  dockEmpty("Open a job to see and play its waveform here.");
+  wave?.pause(); // quiet now; gone once faded out
+  swapDock(() => {
+    wave?.destroy();
+    if (dock) return; // the next job's waveform is on its way: no "open a job" between
+    document.getElementById("dock-title").textContent = "Waveform";
+    dockEmpty("Open a job to see and play its waveform here.");
+  });
 }
 
-// The open job's page asked for its waveform (it's ready for review).
+// The open job's page asked for its waveform (it's ready for review). It is drawn in a
+// holder of its own (the "Loading" note until then), so a waveform that arrives after
+// its job closed takes only that with it when it goes.
 async function mountDock(id, frame, detail) {
   clearDock();
   const editor = frame.contentWindow?.reviewEditor;
@@ -448,12 +479,16 @@ async function mountDock(id, frame, detail) {
   const mine = { id, wave: null, editor };
   dock = mine;
   const job = lastJobs.find((j) => j.id === id);
-  document.getElementById("dock-title").textContent =
-    [job?.artist, job?.date].filter(Boolean).join(" – ") || "Waveform";
-  dockEmpty("Loading the waveform…");
+  const holder = el("div", { class: "dock-wave" }, el("p", { class: "dock-empty muted" }, "Loading the waveform…"));
+  await swapDock(() => {
+    if (dock !== mine) return;
+    document.getElementById("dock-title").textContent =
+      [job?.artist, job?.date].filter(Boolean).join(" – ") || "Waveform";
+    document.getElementById("dock-body").replaceChildren(holder);
+  });
+  if (dock !== mine) return;
   try {
-    const wave = await createWave(document.getElementById("dock-body"),
-                                  { jobId: detail.jobId, duration: detail.duration, editor }); // prettier-ignore
+    const wave = await createWave(holder, { jobId: detail.jobId, duration: detail.duration, editor });
     if (dock !== mine) return wave.destroy(); // closed or switched meanwhile
     mine.wave = wave;
     editor.attachWave(wave);

@@ -196,6 +196,7 @@ export async function createWave(root, { jobId, duration, editor }) {
     setTime,
     play: (a, b) => ws.play(a, b),
     playPause: () => ws.playPause(),
+    pause: () => ws.pause(),
     toggleFollow: () => setFollow(!follow.checked),
     seekBy: (d) => setTime(now() + d),
     zoomBy: (d) => setZoom(step + d),
@@ -220,6 +221,7 @@ export async function createWave(root, { jobId, duration, editor }) {
         if (r.start !== s.start || r.end !== s.end || r.color !== s.color) {
           r.setOptions({ start: s.start, end: s.end, color: s.color });
         }
+        if ((r.content?.textContent ?? "") !== (s.label ?? "")) r.setContent(s.label);
         const left = r.element?.querySelector('[part~="region-handle-left"]');
         if (left && s.tooltip) left.title = s.tooltip; // hover a cut: why it is there
         if (left) left.style.display = i === 0 ? "none" : "";

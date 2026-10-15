@@ -148,6 +148,7 @@ const coverChoice = () =>
 function coverNote(choice) {
   if (choice === "none") return "No cover art: the tracks get none.";
   if (choice === "thumbnail") return "The video's thumbnail, squared.";
+  if (choice === "thumbnail_wide") return "The video's thumbnail as wide as it is (players may crop it square).";
   if (choice === "file") return "Your picture, squared.";
   const a = covers?.album;
   if (!a) return "";
@@ -162,12 +163,15 @@ function coverNote(choice) {
 function showCover() {
   if (!plan) return;
   const choice = coverChoice();
-  const thumb = $("cover").querySelector('option[value="thumbnail"]');
-  thumb.disabled = covers !== null && !covers.thumbnail && choice !== "thumbnail";
-  thumb.textContent = thumb.disabled ? "YouTube thumbnail (none for this source)" : "YouTube thumbnail";
+  for (const [value, shape] of [["thumbnail", "square"], ["thumbnail_wide", "16:9"]]) {
+    const thumb = $("cover").querySelector(`option[value="${value}"]`);
+    thumb.disabled = covers !== null && !covers.thumbnail && choice !== value;
+    thumb.textContent = `YouTube thumbnail (${thumb.disabled ? "none for this source" : shape})`;
+  }
   $("cover").value = choice;
   const img = $("cover-img");
   img.hidden = choice === "none";
+  img.classList.toggle("wide", choice === "thumbnail_wide");
   if (!img.hidden) img.src = `/jobs/${jobId}/cover/${choice}.jpg?v=${coverVersion}`;
   $("cover-note").textContent = coverNote(choice);
   tellBackdrop(img.hidden ? null : img.src);
@@ -316,7 +320,8 @@ const regionColor = (s) => (s.skip ? DELETED_COLOR : COLORS[confidenceLevel(s.co
 function syncRegions() {
   if (!wave || !plan) return;
   wave.setRegions(plan.segments.map((s, i) => ({
-    start: s.start_s, end: s.end_s, color: regionColor(s), label: String(i + 1),
+    start: s.start_s, end: s.end_s, color: regionColor(s),
+    label: s.title ? `${i + 1} · ${s.title}` : String(i + 1),
     tooltip: i > 0 ? cutTooltip(i) : "", minLength: MIN_SEGMENT_S,
   }))); // prettier-ignore
 }
@@ -644,7 +649,7 @@ async function poll() {
 }
 
 // In a job's row: the glass starts from the cover the list preloaded, before any fetch.
-if (EMBED && ["thumbnail", "album", "file"].includes(START_COVER)) {
+if (EMBED && ["thumbnail", "thumbnail_wide", "album", "file"].includes(START_COVER)) {
   tellBackdrop(`/jobs/${encodeURIComponent(jobId)}/cover/${START_COVER}.jpg?v=0`);
 }
 

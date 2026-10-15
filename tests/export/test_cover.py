@@ -1,4 +1,5 @@
-"""Album art from the thumbnail: black bars trimmed, padded to a square (synthetic images)."""
+"""Album art from the thumbnail: black bars trimmed, padded to a square, or left wide
+(synthetic images)."""
 
 import subprocess
 from pathlib import Path
@@ -7,7 +8,7 @@ import numpy as np
 import pytest
 from mutagen.flac import FLAC
 
-from livesplitter.export.cover import Crop, picture_area, square_cover
+from livesplitter.export.cover import Crop, make_cover, picture_area, square_cover
 from livesplitter.export.tags import TrackTags, write_tags
 from tests.synth import have_ffmpeg
 
@@ -23,13 +24,13 @@ def image(path: Path, lavfi: str) -> Path:
     return path
 
 
-def gray(path: Path) -> np.ndarray:
+def gray(path: Path, width: int | None = None) -> np.ndarray:
     raw = subprocess.run(
         ["ffmpeg", "-nostdin", "-v", "error", "-i", str(path), "-f", "rawvideo",
          "-pix_fmt", "gray", "-"], capture_output=True, check=True,
     ).stdout  # fmt: skip
-    side = int(len(raw) ** 0.5)
-    return np.frombuffer(raw, dtype=np.uint8).reshape(side, side)
+    width = width or int(len(raw) ** 0.5)  # default: square
+    return np.frombuffer(raw, dtype=np.uint8).reshape(-1, width)
 
 
 def picture(h: int, w: int) -> np.ndarray:
@@ -73,6 +74,20 @@ def test_pillarboxed_thumbnail_becomes_a_padded_square(tmp_path: Path) -> None:
     assert g.shape == (120, 120)
     assert g[:12].max() < 40 and g[-12:].max() < 40  # bands above and below
     assert g[20:100, 5:115].min() > 200  # the whole picture, side to side
+
+
+@needs_ffmpeg
+def test_wide_keeps_its_shape_and_loses_only_its_bars(tmp_path: Path) -> None:
+    letterboxed = image(tmp_path / "thumbnail.jpg", "color=c=white:s=160x70,pad=160:90:0:10:black")
+    cover = make_cover(letterboxed, square=False)
+    assert (cover.width, cover.height) == (160, 70)
+    out = tmp_path / "cover.jpg"
+    out.write_bytes(cover.data)
+    g = gray(out, width=160)
+    assert g.shape == (70, 160)
+    assert g[3:-3, 3:-3].min() > 200  # no bands: the picture edge to edge
+    plain = image(tmp_path / "plain.jpg", "color=c=red:s=160x90")
+    assert make_cover(plain, square=False).data == plain.read_bytes()  # nothing to trim
 
 
 @needs_ffmpeg

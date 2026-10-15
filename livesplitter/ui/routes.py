@@ -179,12 +179,16 @@ def mount(app: FastAPI, store: JobStore, settings: Settings) -> None:
         return covers(job_id)
 
     @app.get("/jobs/{job_id}/cover/{which}.jpg")
-    def cover_preview(job_id: str, which: Literal["thumbnail", "album", "file"]) -> Response:
-        """The cover as export embeds it: squared (bars trimmed, padded), JPEG."""
+    def cover_preview(
+        job_id: str, which: Literal["thumbnail", "thumbnail_wide", "album", "file"]
+    ) -> Response:
+        """The cover as export embeds it: squared (bars trimmed, padded; ``thumbnail_wide``:
+        trimmed only), JPEG."""
         assets = assets_for(job_id)
         job_dir = assets.analysis_wav.parent
         thumb = assets.source_meta.get("thumbnail")
         path = {"thumbnail": Path(thumb) if thumb else None,
+                "thumbnail_wide": Path(thumb) if thumb else None,
                 "album": stored_cover(job_dir, COVER_ALBUM),
                 "file": stored_cover(job_dir, COVER_UPLOAD)}[which]  # fmt: skip
         if path is None or not path.is_file():

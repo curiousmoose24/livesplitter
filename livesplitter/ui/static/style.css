@@ -20,13 +20,13 @@
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #14161a;
-    --panel: #1d2025;
+    --bg: #0a0b0d;
+    --panel: #0e1012;
     --text: #e7e9ec;
     --muted: #9aa1ab;
     --line: #30343b;
     --accent: #5b8ff0;
-    --chip: #2a2e35;
+    --chip: #15171a;
     --wave: #5d6570;
     --progress: #c3c9d1;
     color-scheme: dark;
@@ -65,8 +65,8 @@ html.embed {
 }
 @media (prefers-color-scheme: dark) {
   html.embed {
-    --glass: rgba(28, 31, 38, 0.46);
-    --glass-strong: rgba(28, 31, 38, 0.66);
+    --glass: rgba(14, 16, 19, 0.46);
+    --glass-strong: rgba(14, 16, 19, 0.66);
     --glass-rim: rgba(255, 255, 255, 0.22);
     --glass-edge: rgba(255, 255, 255, 0.08);
     --glass-shade: rgba(0, 0, 0, 0.45);
@@ -131,9 +131,14 @@ tr.review-row > td { padding: 0; }
 }
 .review-wrap .backdrop.shown { opacity: 0.6; }
 @media (prefers-color-scheme: dark) { .review-wrap .backdrop.shown { opacity: 0.45; } }
-.review-frame { position: relative; display: block; width: 100%; height: 480px; border: 0; }
+.review-frame { position: relative; display: block; width: 100%; height: 480px; border: 0;
+                opacity: 0; transition: opacity 0.3s ease; }
+.review-frame.shown { opacity: 1; } /* fades in once its page has loaded */
+/* closing: the page and its cover fade out as it slides shut */
+.review-wrap.closing .review-frame, .review-wrap.closing .backdrop { opacity: 0; transition: opacity 0.2s ease; }
 @media (prefers-reduced-motion: reduce) {
-  .review-wrap, .review-wrap.closing, .review-wrap .backdrop, .chevron { transition: none; }
+  .review-wrap, .review-wrap.closing, .review-wrap .backdrop, .chevron,
+  .review-frame, .review-wrap.closing .review-frame, .review-wrap.closing .backdrop { transition: none; }
 }
 table.jobs tr.open > td { background: var(--chip); border-bottom: 0; }
 .chevron { display: inline-block; width: 1em; color: var(--muted); transition: transform 0.15s; }
@@ -250,6 +255,7 @@ table.jobs tr.removing { opacity: 0; transition: opacity 0.2s; }
 .chip.joined { background: var(--chip); color: var(--muted); }
 .cover-row { display: flex; gap: 12px; align-items: center; margin-top: 12px; }
 .cover-img { width: 88px; height: 88px; object-fit: cover; border-radius: 6px; border: 1px solid var(--line); }
+.cover-img.wide { width: 156px; } /* the 16:9 thumbnail: shown whole */
 .cover-pick { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .cover-pick label { display: flex; flex-direction: column; gap: 2px; font-size: 0.85rem; color: var(--muted); }
 .zoom { display: inline-flex; align-items: center; gap: 2px; }
@@ -333,6 +339,20 @@ table.jobs tr:has(+ tr.progress-row) td { border-bottom: 0; }
 .album input, .album select { color: var(--text); }
 
 #wave { margin: 4px 0 8px; touch-action: pan-x; }
+/* The song name over its chunk, cut short to the chunk's width. */
+.wave-box ::part(region-content) {
+  margin-top: 0 !important; /* clipped to its chunk: no need to step down past a neighbour's */
+  display: block;
+  max-width: 100%;
+  box-sizing: border-box;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 0.8rem;
+  color: var(--text);
+  text-shadow: 0 0 2px var(--bg), 0 0 4px var(--bg); /* readable over the bars */
+  pointer-events: none;
+}
 #wave ::part(region-handle-left), #wave ::part(region-handle-right) {
   width: 8px;
   border-color: var(--text);
@@ -470,6 +490,7 @@ body.app {
 .tracklist { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); }
 .tl-album { display: flex; gap: 10px; align-items: flex-start; margin-bottom: 10px; }
 .tl-cover { width: 64px; height: 64px; border-radius: 8px; object-fit: cover; flex: none; border: 1px solid var(--line); }
+.tl-cover.wide { width: 114px; }
 .tl-meta { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 1px 8px; margin: 0; font-size: 0.82rem; min-width: 0; }
 .tl-meta dt { color: var(--muted); }
 .tl-meta dd { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -514,7 +535,16 @@ body.app {
 body.resizing { cursor: ns-resize; user-select: none; }
 body.resizing iframe { pointer-events: none; } /* the drag isn't lost over a job's page */
 .dock-title { padding: 4px 0; }
-.dock-body { flex: 1; min-height: 0; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.dock-body, .dock-wave { flex: 1; min-height: 0; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+/* the dock's contents fade out and in as a job opens or closes (swapDock in list.js) */
+.dock-title, .dock-body { transition: opacity 0.2s ease; }
+.dock-faded { opacity: 0; }
+.dock-wave > .wave-box, .dock-wave > .transport { animation: dock-in 0.3s ease; } /* replacing "Loading" */
+@keyframes dock-in { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .dock-title, .dock-body { transition: none; }
+  .dock-wave > .wave-box, .dock-wave > .transport { animation: none; }
+}
 .dock-body .wave-box { flex: 1; min-height: 48px; }
 .wave-box { min-width: 0; max-width: 100%; overflow: hidden; } /* zoomed, it scrolls inside: never wider */
 .wave-box.scrubbing { cursor: ew-resize; user-select: none; } /* the playhead being dragged */

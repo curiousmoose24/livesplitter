@@ -561,7 +561,14 @@ def _center_rgb(jpeg: Path) -> tuple[int, ...]:
 
 @pytest.mark.parametrize(
     ("choice", "want"),
-    [(None, "red"), ("thumbnail", "red"), ("file", "blue"), ("album", "green"), ("none", None)],
+    [
+        (None, "red"),
+        ("thumbnail", "red"),
+        ("thumbnail_wide", "red"),
+        ("file", "blue"),
+        ("album", "green"),
+        ("none", None),
+    ],
 )
 def test_the_chosen_cover_is_embedded(tmp_path: Path, choice: str | None, want: str | None) -> None:
     job = tmp_path / "work" / "job1"  # the job's work folder: next to its analysis WAV
@@ -581,6 +588,24 @@ def test_the_chosen_cover_is_embedded(tmp_path: Path, choice: str | None, want: 
     assert cover.read_bytes()[:2] == b"\xff\xd8"  # JPEG, whatever it was
     r, g, b = _center_rgb(cover)
     assert {"red": r, "green": g, "blue": b}[want] > 200
+    w, h = _size(cover)
+    assert (w, h) == ((64, 36) if choice == "thumbnail_wide" else (w, w))  # wide or square
+
+
+def _size(jpeg: Path) -> tuple[int, int]:
+    cmd = [
+        "ffprobe",
+        "-v",
+        "error",
+        "-show_entries",
+        "stream=width,height",
+        "-of",
+        "json",
+        str(jpeg),
+    ]
+    raw = subprocess.run(cmd, capture_output=True, check=True).stdout
+    stream = json.loads(raw)["streams"][0]
+    return int(stream["width"]), int(stream["height"])
 
 
 def test_a_chosen_cover_that_is_missing_falls_back_to_the_thumbnail(tmp_path: Path) -> None:

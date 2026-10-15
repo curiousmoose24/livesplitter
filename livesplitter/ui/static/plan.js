@@ -212,9 +212,9 @@ export function inSong(plan, i) {
     trackGroups(plan).some((g) => g.length > 1 && g.includes(i)); // prettier-ignore
 }
 
-// The cover art: "thumbnail", "album", "file" or "none" (models.CoverChoice).
+// The cover art: "thumbnail", "thumbnail_wide", "album", "file" or "none" (models.CoverChoice).
 export function setCover(plan, cover) {
-  if (!["thumbnail", "album", "file", "none"].includes(cover)) throw new RangeError(`bad cover ${cover}`);
+  if (!["thumbnail", "thumbnail_wide", "album", "file", "none"].includes(cover)) throw new RangeError(`bad cover ${cover}`);
   if (plan.cover === cover) return plan; // nothing to undo
   const out = copy(plan);
   out.cover = cover;

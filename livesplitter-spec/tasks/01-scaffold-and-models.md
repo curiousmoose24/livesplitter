@@ -56,7 +56,7 @@ Create the package skeleton, the shared data models every other task depends on,
      - `segments: list[Segment]`
      - `boundaries: list[Boundary]`
      - `priors: Priors`
-     - `cover: CoverChoice | None` — the album art chosen in review: `"thumbnail"`, `"album"` (MusicBrainz / Cover Art Archive), `"file"` (uploaded) or `"none"`; None means the thumbnail if there is one (tasks 09, 11)
+     - `cover: CoverChoice | None` — the album art chosen in review: `"thumbnail"` (squared), `"thumbnail_wide"` (its own 16:9 shape), `"album"` (MusicBrainz / Cover Art Archive), `"file"` (uploaded) or `"none"`; None means the thumbnail if there is one (tasks 09, 11)
      - `talk: TalkMode` — `"separate"` (default: intro, banter and outro segments are tracks of their own) or `"in_songs"` (export makes each part of the song before it; an intro, of the song after it). The segments stay in the plan either way (tasks 09, 11)
 3. `livesplitter/config.py`, a pydantic-settings `Settings` with env prefix `CS_`:
    - **Paths:** `input_dir`, `output_dir`, `config_dir`, `work_dir`, plus `output_root` (the folder the UI's output picker browses; defaults to `output_dir`)
