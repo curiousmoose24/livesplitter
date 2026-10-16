@@ -5,20 +5,19 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>livesplitter</title>
   <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/theme.js"></script>
   <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
   <script src="/static/report.js"></script>
   <script type="module" src="/static/list.js"></script>
 </head>
 <body class="app">
-<header class="app-head">
-  <h1 class="brand"><svg class="logo" viewBox="0 0 60 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><!-- a microphone, scissors, a disk --><rect x="6" y="2" width="8" height="12.5" rx="4"/><path d="M8.2 6.4h3.6M8.2 9.4h3.6" stroke-width="1.4"/><path d="M3.6 10.6a6.4 6.4 0 0 0 12.8 0"/><path d="M10 17v4M6.6 21.2h6.8"/><g transform="translate(20 4.8) scale(0.6)" stroke-width="3.4"><path class="logo-blade" d="M8.6 8.4 21 18.6M8.6 15.6 21 5.4"/><circle cx="5.6" cy="6.2" r="3.1"/><circle cx="5.6" cy="17.8" r="3.1"/><circle cx="13" cy="12" r="1.1" fill="currentColor" stroke="none"/></g><circle cx="47" cy="12" r="9.6"/><circle cx="47" cy="12" r="3.2"/><circle cx="47" cy="12" r="0.6" fill="currentColor" stroke="none"/><path d="M40.6 9.2a7 7 0 0 1 3.6-3.6" stroke-width="1.4" opacity="0.6"/></svg><span>livesplitter</span></h1>
-  <span id="health" class="muted small"></span>
-  <button id="open-settings" type="button" class="settings-button" title="Folders, auto-export, setlist.fm">⚙ Settings</button>
-</header>
 
 <div class="app-main">
   <section class="pane jobs-pane">
-    <h2>Jobs</h2>
+    <div class="section-head jobs-head">
+      <h1 class="brand"><svg class="logo" viewBox="0 0 60 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><!-- a microphone, scissors, a disk --><rect x="6" y="2" width="8" height="12.5" rx="4"/><path d="M8.2 6.4h3.6M8.2 9.4h3.6" stroke-width="1.4"/><path d="M3.6 10.6a6.4 6.4 0 0 0 12.8 0"/><path d="M10 17v4M6.6 21.2h6.8"/><g transform="translate(20 4.8) scale(0.6)" stroke-width="3.4"><path class="logo-blade" d="M8.6 8.4 21 18.6M8.6 15.6 21 5.4"/><circle cx="5.6" cy="6.2" r="3.1"/><circle cx="5.6" cy="17.8" r="3.1"/><circle cx="13" cy="12" r="1.1" fill="currentColor" stroke="none"/></g><circle cx="47" cy="12" r="9.6"/><circle cx="47" cy="12" r="3.2"/><circle cx="47" cy="12" r="0.6" fill="currentColor" stroke="none"/><path d="M40.6 9.2a7 7 0 0 1 3.6-3.6" stroke-width="1.4" opacity="0.6"/></svg><span>livesplitter</span></h1>
+      <span id="health" class="muted small"></span>
+    </div>
     <table class="jobs">
       <thead>
         <tr>
@@ -36,31 +35,37 @@
     <p id="empty" class="muted" hidden>No jobs yet. Add a recording on the right, drop one into the input folder, or POST /jobs.</p>
   </section>
 
-  <aside class="pane add-pane">
-    <h2>Add a recording</h2>
-    <label id="drop" class="drop" tabindex="0">
-      <input id="files" type="file" multiple hidden
-             accept="audio/*,video/*,.flac,.mkv,.opus,.wv,.ape,.m2ts,.mts,.ts">
-      <strong>Drop audio or video files, or links, here</strong>
-      <span class="muted small">or click to choose files</span>
-      <span id="sources-summary" class="muted small">Links from YouTube and the other sites yt-dlp supports</span>
-    </label>
+  <aside class="pane add-pane" aria-label="Add a recording">
+    <!-- one box: a link typed at the top, files or links dropped anywhere on it -->
+    <div id="drop" class="drop">
+      <form id="link" class="settings-row link-row">
+        <input id="url" type="url" placeholder="https://www.youtube.com/watch?v=…" aria-label="Link">
+        <button class="primary icon" type="submit" title="Add link" aria-label="Add link">
+          <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M8 2v12M2 8h12" stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none"/></svg>
+        </button>
+      </form>
+      <label id="drop-pick" class="drop-pick" tabindex="0">
+        <input id="files" type="file" multiple hidden
+               accept="audio/*,video/*,.flac,.mkv,.opus,.wv,.ape,.m2ts,.mts,.ts">
+        <strong>Drop audio or video files, or links, here</strong>
+        <span class="muted small">or click to choose files</span>
+        <span id="sources-summary" class="muted small">Links from YouTube and the other sites yt-dlp supports</span>
+      </label>
+    </div>
     <details id="sources" class="sources">
       <summary>Show the supported sites</summary>
       <input id="sources-filter" type="search" placeholder="Filter, e.g. bandcamp" aria-label="Filter sites">
       <p id="sources-note" class="muted small"></p>
       <ul id="sources-list" class="sources-list"></ul>
     </details>
-    <form id="link" class="settings-row link-row">
-      <input id="url" type="url" placeholder="https://www.youtube.com/watch?v=…" aria-label="Link">
-      <button class="primary icon" type="submit" title="Add link" aria-label="Add link">
-        <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M8 2v12M2 8h12" stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none"/></svg>
-      </button>
-    </form>
     <ul id="uploads" class="uploads"></ul>
 
     <section class="tracklist" aria-labelledby="tracklist-title">
-      <h2 id="tracklist-title">Tracklist</h2>
+      <div class="section-head">
+        <h2 id="tracklist-title">Tracklist</h2>
+        <button id="open-settings" type="button" class="icon settings-button" aria-label="Settings"
+                title="Settings: folders, auto-export, setlist.fm">⚙</button>
+      </div>
       <div id="tracklist"><p class="muted small">Open a job to see the tracks its export will write.</p></div>
     </section>
 
@@ -95,6 +100,18 @@
       <h2>Settings</h2>
       <form method="dialog"><button value="close" title="Close">✕</button></form>
     </div>
+    <section class="panel">
+      <h2>Appearance</h2>
+      <label class="settings-row">Theme
+        <select id="theme" aria-describedby="theme-note"></select>
+      </label>
+      <label class="settings-row">
+        <input id="lite" type="checkbox" aria-describedby="lite-note"> Lightweight graphics
+      </label>
+      <p id="lite-note" class="muted small">No animations, fades or blur: lighter on slow machines.</p>
+      <p id="theme-note" class="muted small">This browser's choices: it changes at once, here and in the open job.</p>
+    </section>
+
     <section class="panel">
       <h2>Folders</h2>
       <dl class="folders">

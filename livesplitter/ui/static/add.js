@@ -1,4 +1,5 @@
-// The "Add a recording" box: dropped or chosen files are uploaded, links become jobs.
+// The "Add a recording" box: a link field at its top, the rest a drop zone that opens the
+// file picker when clicked. Dropped or chosen files are uploaded, links become jobs.
 
 import { el, post } from "./api.js";
 
@@ -54,7 +55,8 @@ function upload(file, row) {
 }
 
 export function setupAdd(onAdded) {
-  const box = document.getElementById("drop");
+  const box = document.getElementById("drop"); // the whole box takes drops
+  const pick = document.getElementById("drop-pick"); // below the link field: the file picker
   const picker = document.getElementById("files");
   let queue = Promise.resolve(); // one upload at a time: kinder to the disk and the link
 
@@ -88,9 +90,20 @@ export function setupAdd(onAdded) {
   for (const type of ["dragover", "drop"]) {
     document.addEventListener(type, (ev) => ev.preventDefault());
   }
-  box.addEventListener("dragover", () => box.classList.add("over"));
-  box.addEventListener("dragleave", () => box.classList.remove("over"));
+  // Highlighted while something is dragged over it. Entering a child (the link field) is a
+  // leave of the box and an enter of the child, so enters and leaves are counted (a leave's
+  // relatedTarget would say where it went, but some browsers leave it null when dragging).
+  let inside = 0;
+  box.addEventListener("dragenter", () => {
+    inside += 1;
+    box.classList.add("over");
+  });
+  box.addEventListener("dragleave", () => {
+    inside = Math.max(0, inside - 1);
+    if (!inside) box.classList.remove("over");
+  });
   box.addEventListener("drop", (ev) => {
+    inside = 0;
     box.classList.remove("over");
     const dt = ev.dataTransfer;
     if (dt.files.length) return addFiles([...dt.files]);
@@ -98,7 +111,7 @@ export function setupAdd(onAdded) {
     if (links.length) addLinks(links);
     else item("(dropped text)").fail("no file or http(s) link in what was dropped");
   });
-  box.addEventListener("keydown", (ev) => {
+  pick.addEventListener("keydown", (ev) => {
     if (ev.key === "Enter" || ev.key === " ") {
       ev.preventDefault();
       picker.click();

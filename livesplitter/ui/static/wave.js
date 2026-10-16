@@ -41,6 +41,13 @@ function savedFollow() {
 
 // Builds the waveform and its toolbar into ``root`` (emptied first) and loads the job's
 // peaks and preview. Resolves once it can play.
+// The waveform's colours: the theme's (style.css).
+const colors = (style) => ({
+  waveColor: style.getPropertyValue("--wave").trim(),
+  progressColor: style.getPropertyValue("--progress").trim(),
+  cursorColor: style.getPropertyValue("--accent").trim(),
+});
+
 export async function createWave(root, { jobId, duration, editor }) {
   const doc = root.ownerDocument;
   const res = await fetch(`/jobs/${jobId}/peaks`);
@@ -82,9 +89,7 @@ export async function createWave(root, { jobId, duration, editor }) {
     peaks: [Float32Array.from(data.peaks, (v) => v / data.scale)],
     duration,
     height: Math.max(MIN_HEIGHT_PX, box.clientHeight || 110),
-    waveColor: style.getPropertyValue("--wave").trim(),
-    progressColor: style.getPropertyValue("--progress").trim(),
-    cursorColor: style.getPropertyValue("--accent").trim(),
+    ...colors(style),
     cursorWidth: 2,
     barWidth: 2,
     barGap: 1,
@@ -96,6 +101,10 @@ export async function createWave(root, { jobId, duration, editor }) {
     ws.once("ready", resolve);
     ws.once("error", (e) => reject(e instanceof Error ? e : new Error(String(e))));
   });
+
+  // a new theme (theme.js): drawn again in its colours
+  const restyle = () => ws.setOptions(colors(getComputedStyle(doc.documentElement)));
+  doc.defaultView.addEventListener("themechange", restyle);
 
   const now = () => ws.getCurrentTime();
   const setTime = (t) => ws.setTime(Math.min(Math.max(t, 0), duration));
@@ -230,6 +239,7 @@ export async function createWave(root, { jobId, duration, editor }) {
       });
     },
     destroy() {
+      doc.defaultView?.removeEventListener("themechange", restyle);
       fit.disconnect();
       ws.destroy();
       root.replaceChildren();

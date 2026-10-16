@@ -9,28 +9,106 @@
   --high: #2e9e5b;
   --mid: #d99a1e;
   --low: #d64545;
-  --high-bg: rgba(46, 158, 91, 0.18);
-  --mid-bg: rgba(217, 154, 30, 0.22);
-  --low-bg: rgba(214, 69, 69, 0.22);
+  --high-bg: color-mix(in srgb, var(--high) 18%, transparent);
+  --mid-bg: color-mix(in srgb, var(--mid) 22%, transparent);
+  --low-bg: color-mix(in srgb, var(--low) 22%, transparent);
   --wave: #9aa3ae;
   --progress: #4b5563;
   --chip: #eef0f3;
   color-scheme: light;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #0a0b0d;
-    --panel: #0e1012;
-    --text: #e7e9ec;
-    --muted: #9aa1ab;
-    --line: #30343b;
-    --accent: #5b8ff0;
-    --chip: #15171a;
-    --wave: #5d6570;
-    --progress: #c3c9d1;
-    color-scheme: dark;
-  }
+/* Themes (theme.js sets data-theme, and data-scheme: light or dark). "system" is light or
+   dark as the system is; the others set every colour. */
+:root[data-scheme="dark"] { /* "dark", and "system" in dark mode */
+  --bg: #0a0b0d;
+  --panel: #0e1012;
+  --text: #e7e9ec;
+  --muted: #9aa1ab;
+  --line: #30343b;
+  --accent: #5b8ff0;
+  --chip: #15171a;
+  --wave: #5d6570;
+  --progress: #c3c9d1;
+  color-scheme: dark;
+}
+:root[data-theme="catppuccin-latte"] {
+  --bg: #e6e9ef; --panel: #eff1f5; --chip: #dce0e8; --line: #ccd0da;
+  --text: #4c4f69; --muted: #6c6f85; --accent: #8839ef; --accent-text: #eff1f5;
+  --high: #40a02b; --mid: #df8e1d; --low: #d20f39; --wave: #9ca0b0; --progress: #5c5f77;
+  color-scheme: light;
+}
+:root[data-theme="catppuccin-frappe"] {
+  --bg: #232634; --panel: #303446; --chip: #414559; --line: #51576d;
+  --text: #c6d0f5; --muted: #a5adce; --accent: #ca9ee6; --accent-text: #232634;
+  --high: #a6d189; --mid: #e5c890; --low: #e78284; --wave: #737994; --progress: #c6d0f5;
+  color-scheme: dark;
+}
+:root[data-theme="catppuccin-macchiato"] {
+  --bg: #181926; --panel: #24273a; --chip: #363a4f; --line: #494d64;
+  --text: #cad3f5; --muted: #a5adcb; --accent: #c6a0f6; --accent-text: #181926;
+  --high: #a6da95; --mid: #eed49f; --low: #ed8796; --wave: #6e738d; --progress: #cad3f5;
+  color-scheme: dark;
+}
+:root[data-theme="catppuccin-mocha"] {
+  --bg: #11111b; --panel: #1e1e2e; --chip: #313244; --line: #45475a;
+  --text: #cdd6f4; --muted: #a6adc8; --accent: #cba6f7; --accent-text: #11111b;
+  --high: #a6e3a1; --mid: #f9e2af; --low: #f38ba8; --wave: #6c7086; --progress: #cdd6f4;
+  color-scheme: dark;
+}
+:root[data-theme="nord"] {
+  --bg: #272c36; --panel: #2e3440; --chip: #3b4252; --line: #434c5e;
+  --text: #d8dee9; --muted: #a3abba; --accent: #88c0d0; --accent-text: #2e3440;
+  --high: #a3be8c; --mid: #ebcb8b; --low: #bf616a; --wave: #4c566a; --progress: #d8dee9;
+  color-scheme: dark;
+}
+:root[data-theme="nord-light"] {
+  --bg: #e5e9f0; --panel: #eceff4; --chip: #dde2ea; --line: #d8dee9;
+  --text: #2e3440; --muted: #4c566a; --accent: #5e81ac; --accent-text: #eceff4;
+  --high: #6e9455; --mid: #c0953a; --low: #bf616a; --wave: #a2abbb; --progress: #3b4252;
+  color-scheme: light;
+}
+:root[data-theme="dracula"] {
+  --bg: #21222c; --panel: #282a36; --chip: #343746; --line: #44475a;
+  --text: #f8f8f2; --muted: #a9adc9; --accent: #bd93f9; --accent-text: #21222c;
+  --high: #50fa7b; --mid: #ffb86c; --low: #ff5555; --wave: #6272a4; --progress: #f8f8f2;
+  color-scheme: dark;
+}
+:root[data-theme="gruvbox-dark"] {
+  --bg: #1d2021; --panel: #282828; --chip: #3c3836; --line: #504945;
+  --text: #ebdbb2; --muted: #a89984; --accent: #fe8019; --accent-text: #1d2021;
+  --high: #b8bb26; --mid: #fabd2f; --low: #fb4934; --wave: #665c54; --progress: #d5c4a1;
+  color-scheme: dark;
+}
+:root[data-theme="gruvbox-light"] {
+  --bg: #f2e5bc; --panel: #fbf1c7; --chip: #ebdbb2; --line: #d5c4a1;
+  --text: #3c3836; --muted: #7c6f64; --accent: #af3a03; --accent-text: #fbf1c7;
+  --high: #79740e; --mid: #b57614; --low: #9d0006; --wave: #bdae93; --progress: #504945;
+  color-scheme: light;
+}
+:root[data-theme="solarized-dark"] {
+  --bg: #00212b; --panel: #002b36; --chip: #073642; --line: #0a4250;
+  --text: #93a1a1; --muted: #839496; --accent: #268bd2; --accent-text: #fdf6e3;
+  --high: #859900; --mid: #b58900; --low: #dc322f; --wave: #586e75; --progress: #93a1a1;
+  color-scheme: dark;
+}
+:root[data-theme="solarized-light"] {
+  --bg: #eee8d5; --panel: #fdf6e3; --chip: #eee8d5; --line: #ddd6c1;
+  --text: #586e75; --muted: #839496; --accent: #268bd2; --accent-text: #fdf6e3;
+  --high: #859900; --mid: #b58900; --low: #dc322f; --wave: #93a1a1; --progress: #586e75;
+  color-scheme: light;
+}
+:root[data-theme="tokyo-night"] {
+  --bg: #16161e; --panel: #1a1b26; --chip: #24283b; --line: #292e42;
+  --text: #c0caf5; --muted: #9aa5ce; --accent: #7aa2f7; --accent-text: #16161e;
+  --high: #9ece6a; --mid: #e0af68; --low: #f7768e; --wave: #414868; --progress: #a9b1d6;
+  color-scheme: dark;
+}
+:root[data-theme="rose-pine"] {
+  --bg: #13111c; --panel: #191724; --chip: #26233a; --line: #403d52;
+  --text: #e0def4; --muted: #908caa; --accent: #c4a7e7; --accent-text: #191724;
+  --high: #9ccfd8; --mid: #f6c177; --low: #eb6f92; --wave: #6e6a86; --progress: #e0def4;
+  color-scheme: dark;
 }
 
 * { box-sizing: border-box; }
@@ -45,32 +123,30 @@ body {
 main { max-width: 1100px; margin: 0 auto; padding: 16px; }
 
 /* a job's review page inside its row on the job list */
-html.embed main { max-width: none; padding: 12px; }
+html.embed main { max-width: none; padding: 12px 20px; } /* its lines clear of the row's edges */
 html.embed main > header { display: none; }
 html.embed body { background: transparent; } /* the job list's blurred cover shows through */
 
 /* --- liquid glass: a job's panels on the job list ----------------------------------------
    The page draws the job's cover (.glass-bg, lightly blurred) and its panels are frosted
    glass over it: translucent tint, backdrop blur and saturation, a bright rim, a sheen. */
-html.embed {
+html.embed { /* the glass is tinted with the theme's panel colour */
   position: relative; min-height: 100%;
-  --glass: rgba(255, 255, 255, 0.6); /* light glass stays light over a dark cover */
-  --glass-strong: rgba(255, 255, 255, 0.8);
+  --glass: color-mix(in srgb, var(--panel) 60%, transparent); /* light glass stays light over a dark cover */
+  --glass-strong: color-mix(in srgb, var(--panel) 80%, transparent);
   --glass-rim: rgba(255, 255, 255, 0.75);
   --glass-edge: rgba(255, 255, 255, 0.35);
   --glass-shade: rgba(20, 24, 40, 0.16);
-  --glass-wash: radial-gradient(60% 50% at 15% 10%, rgba(47, 111, 222, 0.35), transparent 70%),
-                radial-gradient(50% 45% at 85% 30%, rgba(217, 154, 30, 0.28), transparent 70%),
-                radial-gradient(60% 60% at 50% 95%, rgba(46, 158, 91, 0.25), transparent 70%);
+  --glass-wash: radial-gradient(60% 50% at 15% 10%, color-mix(in srgb, var(--accent) 35%, transparent), transparent 70%),
+                radial-gradient(50% 45% at 85% 30%, color-mix(in srgb, var(--mid) 28%, transparent), transparent 70%),
+                radial-gradient(60% 60% at 50% 95%, color-mix(in srgb, var(--high) 25%, transparent), transparent 70%);
 }
-@media (prefers-color-scheme: dark) {
-  html.embed {
-    --glass: rgba(14, 16, 19, 0.46);
-    --glass-strong: rgba(14, 16, 19, 0.66);
-    --glass-rim: rgba(255, 255, 255, 0.22);
-    --glass-edge: rgba(255, 255, 255, 0.08);
-    --glass-shade: rgba(0, 0, 0, 0.45);
-  }
+html.embed[data-scheme="dark"] {
+  --glass: color-mix(in srgb, var(--panel) 46%, transparent);
+  --glass-strong: color-mix(in srgb, var(--panel) 66%, transparent);
+  --glass-rim: rgba(255, 255, 255, 0.22);
+  --glass-edge: rgba(255, 255, 255, 0.08);
+  --glass-shade: rgba(0, 0, 0, 0.45);
 }
 .glass-bg { display: none; }
 html.embed .glass-bg { /* a colour wash; the cover fades in over it */
@@ -83,54 +159,51 @@ html.embed .glass-bg::after { /* the cover: blurred a little here, a lot more by
   filter: blur(10px) saturate(1.5); opacity: 0; transition: opacity 0.5s ease;
 }
 html.embed .glass-bg.shown::after { opacity: 1; }
-@media not (prefers-color-scheme: dark) { /* light glass over a dark cover: lift what's under it */
-  html.embed .glass-bg::after { filter: blur(10px) saturate(1.5) brightness(1.3); }
-  html.embed .glass-bg.shown::after { opacity: 0.7; }
-}
-html.embed .panel {
+/* light glass over a dark cover: lift what's under it */
+html.embed:not([data-scheme="dark"]) .glass-bg::after { filter: blur(10px) saturate(1.5) brightness(1.3); }
+html.embed:not([data-scheme="dark"]) .glass-bg.shown::after { opacity: 0.7; }
+html.embed main { /* one sheet of frosted glass; its sections parted by a line */
   position: relative; isolation: isolate;
   background: linear-gradient(160deg, var(--glass-strong), var(--glass) 55%);
   -webkit-backdrop-filter: blur(22px) saturate(180%);
   backdrop-filter: blur(22px) saturate(180%);
-  border: 1px solid var(--glass-edge);
-  border-radius: 20px;
-  box-shadow: inset 0 1px 0 var(--glass-rim), inset 0 -1px 0 var(--glass-edge),
-              0 10px 30px var(--glass-shade);
 }
-html.embed .panel::before { /* the sheen: light caught on the top-left of the glass */
-  content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; pointer-events: none;
-  background: radial-gradient(120% 80% at 0% 0%, rgba(255, 255, 255, 0.35), transparent 45%);
-  mix-blend-mode: soft-light;
-}
+html.embed .panel { padding: 12px 4px; border-bottom-color: var(--glass-edge); }
 html.embed .panel :is(input, select, button:not(.primary):not(.danger):not([aria-pressed="true"])),
-html.embed .segment, html.embed .chip {
+html.embed .chip {
   background: color-mix(in srgb, var(--glass-strong) 80%, transparent);
   border-color: var(--glass-edge);
 }
 html.embed .panel :is(input, select, button) { border-radius: 12px; }
-html.embed .segment { border-radius: 14px; }
 html.embed .talk-mode button:first-child { border-radius: 12px 0 0 12px; }
 html.embed .talk-mode button:last-child { border-radius: 0 12px 12px 0; }
 html.embed .talk-mode button[aria-pressed="true"] { background: var(--accent); color: var(--accent-text); }
 html.embed .cover-img { border-radius: 14px; box-shadow: 0 6px 18px var(--glass-shade); }
 @media (prefers-reduced-transparency: reduce) {
-  html.embed .panel { background: var(--panel); backdrop-filter: none; -webkit-backdrop-filter: none; }
+  html.embed main { background: var(--panel); backdrop-filter: none; -webkit-backdrop-filter: none; }
   html.embed .glass-bg { display: none; }
 }
+/* Lightweight graphics (Settings; theme.js sets data-lite): nothing moves or fades, and
+   no blur: the open job's page is solid, without its cover behind it. */
+:root[data-lite] *, :root[data-lite] *::before, :root[data-lite] *::after {
+  transition: none !important; animation: none !important; scroll-behavior: auto !important;
+}
+:root[data-lite].embed main { background: var(--panel); backdrop-filter: none; -webkit-backdrop-filter: none; }
+:root[data-lite].embed .glass-bg, :root[data-lite] .review-wrap .backdrop { display: none; }
 tr.review-row > td { padding: 0; }
 .review-wrap {
-  position: relative; overflow: hidden; height: 0; margin-bottom: 12px;
-  border-radius: 22px; background: var(--bg); transition: height 0.32s ease;
-  box-shadow: inset 0 0 0 1px var(--line);
+  position: relative; overflow: hidden; height: 0;
+  background: var(--bg); transition: height 0.32s ease;
+  border-bottom: 1px solid var(--line);
 }
-.review-wrap.closing { margin-bottom: 0; transition: height 0.32s ease, margin 0.32s ease; }
+.review-wrap.closing { transition: height 0.32s ease; }
 .review-wrap .backdrop {
   position: absolute; inset: -60px; /* blur bleeds at the edges: cut off past them */
   background: center / cover no-repeat; filter: blur(40px) saturate(1.4);
   opacity: 0; transition: opacity 0.5s ease;
 }
 .review-wrap .backdrop.shown { opacity: 0.6; }
-@media (prefers-color-scheme: dark) { .review-wrap .backdrop.shown { opacity: 0.45; } }
+:root[data-scheme="dark"] .review-wrap .backdrop.shown { opacity: 0.45; }
 .review-frame { position: relative; display: block; width: 100%; height: 480px; border: 0;
                 opacity: 0; transition: opacity 0.3s ease; }
 .review-frame.shown { opacity: 1; } /* fades in once its page has loaded */
@@ -164,13 +237,11 @@ header {
   margin-bottom: 16px;
 }
 
-.panel {
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  padding: 12px;
-  margin-bottom: 16px;
+.panel { /* a section of the page, parted from the next by a line */
+  padding: 14px 0;
+  border-bottom: 1px solid var(--line);
 }
+.panel:last-child { border-bottom: 0; }
 
 button, input, select {
   font: inherit;
@@ -275,18 +346,27 @@ table.jobs tr.removing { opacity: 0; transition: opacity 0.2s; }
 }
 .bubble.error::after { border-top-color: var(--low); }
 
+/* one box: the link field at its top, below it the drop zone (click: choose files) */
 .drop {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px;
+  border: 2px dashed var(--line);
+  border-radius: 8px;
+}
+.drop:has(.drop-pick:hover, .drop-pick:focus-visible), .drop.over { border-color: var(--accent); background: var(--chip); }
+.drop .link-row { margin: 0; }
+.drop-pick {
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 4px;
-  padding: 28px 12px;
-  border: 2px dashed var(--line);
-  border-radius: 8px;
+  padding: 12px 0 16px;
   text-align: center;
   cursor: pointer;
 }
-.drop:hover, .drop:focus-visible, .drop.over { border-color: var(--accent); background: var(--chip); }
+.drop-pick:focus-visible { outline: none; } /* the box shows it */
 .sources { margin: 8px 0 12px; font-size: 0.9rem; }
 .sources summary { cursor: pointer; color: var(--muted); }
 .sources input { width: 100%; max-width: 320px; margin: 8px 0 4px; }
@@ -326,6 +406,7 @@ table.jobs tr:has(+ tr.progress-row) td { border-bottom: 0; }
 
 .settings-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .settings-row input { width: 7em; }
+.settings-row input[type="checkbox"] { width: auto; }
 .key-row input { width: min(24em, 100%); font-family: ui-monospace, monospace; }
 
 /* --- review --- */
@@ -393,7 +474,8 @@ ol.segments { list-style: none; margin: 0; padding: 0; }
   align-items: center;
   padding: 6px 4px;
 }
-.segment.current { background: var(--chip); border-radius: 6px; }
+.segment.current { background: var(--chip); } /* the one playing: flush, as the rows are */
+html.embed .segment.current { background: color-mix(in srgb, var(--glass-strong) 80%, transparent); }
 .segment.deleted .title-cell input, .segment.deleted .kind { opacity: 0.55; text-decoration: line-through; }
 .segment.deleted .bar { opacity: 0.3; }
 .chip.deleted { color: var(--low); background: var(--low-bg); }
@@ -465,26 +547,45 @@ table.files .num { text-align: right; font-variant-numeric: tabular-nums; white-
 table.files tr.total td { border-bottom: 0; }
 
 /* --- the job list: the whole window, jobs | add a recording, waveform dock ----------- */
+/* (no header: the jobs pane starts with the logo and name, and the queue's state) */
 body.app {
   height: 100vh; height: 100dvh; overflow: hidden;
-  display: grid; grid-template-rows: auto minmax(0, 1fr) auto;
+  display: grid; grid-template-rows: minmax(0, 1fr) auto;
   grid-template-columns: minmax(0, 1fr); /* the window's width: a zoomed waveform can't widen it */
 }
-.app-head {
-  display: flex; align-items: center; gap: 8px 16px; margin: 0;
-  padding: 10px 16px; border-bottom: 1px solid var(--line); background: var(--panel);
+/* The lines between the parts stop short of each other and of the window's edges. */
+body.app { --line-inset: 20px; }
+.dock::before {
+  content: ""; position: absolute; left: var(--line-inset); right: var(--line-inset); top: 0;
+  height: 1px; background: var(--line); pointer-events: none;
 }
-.app-head .settings-button { margin-left: auto; }
-.app-main {
-  display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 1fr);
-  gap: 12px; padding: 12px 16px; min-height: 0;
+.section-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.section-head h2 { margin: 0; }
+.jobs-head { justify-content: flex-start; gap: 16px; margin-bottom: 12px; }
+.settings-button { min-width: 32px; height: 32px; padding: 0; font-size: 1.15rem; line-height: 1; } /* just the gear */
+.app-main { /* flush: the panes are parted by a line, not boxed */
+  position: relative; display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 1fr);
+  min-height: 0; background: var(--panel);
 }
+.app-main::after { /* between the panes (3fr | 1fr), clear of the lines above and below */
+  content: ""; position: absolute; left: 75%; top: var(--line-inset); bottom: var(--line-inset);
+  width: 1px; background: var(--line); pointer-events: none;
+}
+/* Each pane scrolls inside the divider's span: its scrollbar starts and ends where the
+   divider does (clear of the lines above and below). Both sit on the divider: the jobs'
+   on its left, the add pane's on its right (a right-to-left box puts it there; its
+   contents are left-to-right as ever). */
 .pane {
-  min-height: 0; overflow: auto; background: var(--panel);
-  border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px;
+  min-height: 0; overflow: auto; margin: var(--line-inset) 0; padding: 0 var(--line-inset);
+  scrollbar-width: thin; scrollbar-color: transparent transparent; /* hidden, its room kept */
 }
+.pane:hover { scrollbar-color: var(--line) transparent; } /* shown under the pointer; gone the moment it leaves */
+.add-pane { /* 1px in: off the divider's own pixel, as the jobs' scrollbar is on its other side */
+  margin-left: 1px; margin-right: var(--line-inset); padding-right: 0; direction: rtl;
+}
+.add-pane > * { direction: ltr; }
 .add-pane .link-row input { flex: 1; min-width: 0; width: auto; }
-.add-pane .drop { min-height: 140px; }
+.add-pane .drop-pick { min-height: 96px; justify-content: center; }
 
 /* the open job's tracklist, under "Add a recording" */
 .tracklist { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); }
@@ -514,6 +615,16 @@ body.app {
 .tree-name { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .tree-root .tree-name { font-family: ui-monospace, monospace; font-size: 0.75rem; color: var(--muted); }
 .tree-icon { flex: none; width: 1.2em; text-align: center; }
+.tree-line[hidden] { display: none; } /* inside a collapsed folder */
+.tree-folder { cursor: pointer; }
+.tree-line:not(.tree-folder) { padding-left: calc(var(--depth) * 14px + 1.1em + 6px); } /* under the folders' names */
+.tree-toggle { /* ▾ open, ▸ shut */
+  flex: none; width: 1.1em; min-width: 0; height: auto; padding: 0; border: 0; background: none;
+  color: var(--muted); font-size: 0.75rem; line-height: 1; cursor: pointer;
+}
+.tree-toggle::before { content: "▾"; }
+.tree-folder[data-folder="shut"] .tree-toggle::before { content: "▸"; }
+.tree-folder:hover .tree-toggle { color: var(--text); }
 .tree-state { flex: none; font-size: 0.68rem; padding: 0 6px; }
 .tree-state.new { background: var(--high-bg); color: var(--high); }
 .tree-state.replace { background: var(--mid-bg); color: var(--mid); }
@@ -522,7 +633,7 @@ body.app {
 
 .dock {
   position: relative; height: 240px; display: flex; flex-direction: column;
-  background: var(--panel); border-top: 1px solid var(--line); padding: 4px 16px 10px;
+  background: var(--panel); padding: 6px var(--line-inset) 10px;
 }
 .dock-grip {
   position: absolute; left: 0; right: 0; top: -5px; height: 10px; cursor: ns-resize; z-index: 2;
@@ -536,13 +647,14 @@ body.resizing { cursor: ns-resize; user-select: none; }
 body.resizing iframe { pointer-events: none; } /* the drag isn't lost over a job's page */
 .dock-title { padding: 4px 0; }
 .dock-body, .dock-wave { flex: 1; min-height: 0; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
-/* the dock's contents fade out and in as a job opens or closes (swapDock in list.js) */
-.dock-title, .dock-body { transition: opacity 0.2s ease; }
-.dock-faded { opacity: 0; }
+/* the dock's and the tracklist's contents fade out and in as a job opens or closes
+   (fader in list.js) */
+.dock-title, .dock-body, #tracklist, #outfolder { transition: opacity 0.2s ease; }
+.faded { opacity: 0; }
 .dock-wave > .wave-box, .dock-wave > .transport { animation: dock-in 0.3s ease; } /* replacing "Loading" */
 @keyframes dock-in { from { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) {
-  .dock-title, .dock-body { transition: none; }
+  .dock-title, .dock-body, #tracklist, #outfolder { transition: none; }
   .dock-wave > .wave-box, .dock-wave > .transport { animation: none; }
 }
 .dock-body .wave-box { flex: 1; min-height: 48px; }
@@ -566,6 +678,9 @@ html.embed .wave-panel { display: none; }
   body.app { height: auto; overflow: visible; display: block; }
   .app-main { grid-template-columns: minmax(0, 1fr); }
   .pane { overflow: visible; }
+  .app-main::after { display: none; }
+  .pane { margin: 0 var(--line-inset); padding: 14px 0; direction: ltr; }
+  .jobs-pane { border-bottom: 1px solid var(--line); }
   .jobs-pane { overflow-x: auto; } /* the table scrolls sideways in its pane, not the page */
   .dock { position: sticky; bottom: 0; height: 200px; }
 }

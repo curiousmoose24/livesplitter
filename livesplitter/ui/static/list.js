@@ -227,8 +227,9 @@ function slideShut(row) {
     closingRow = null;
     render(lastJobs);
   };
+  if (motionOff()) return done(); // no slide: gone at once
   wrap.addEventListener("transitionend", (e) => e.propertyName === "height" && done(), { once: true });
-  setTimeout(done, SLIDE_MS + 100); // no transition (reduced motion): still goes
+  setTimeout(done, SLIDE_MS + 100); // no transitionend after all: still goes
 }
 
 const openDirty = () => {
@@ -260,11 +261,53 @@ function toggleJob(id) {
   openId = id;
   history.replaceState(null, "", `#job=${encodeURIComponent(id)}`);
   render(lastJobs);
-  document.querySelector(`tr[data-job="${CSS.escape(id)}"]`)?.scrollIntoView({ block: "start", behavior: "smooth" });
+  document.querySelector(`tr[data-job="${CSS.escape(id)}"]`)?.scrollIntoView({ block: "start", behavior: motionOff() ? "auto" : "smooth" });
   return true;
 }
 
 // --- the tracklist: what the open job's export would write ---------------------------
+
+// What a part of the page shows changes with a fade: the old fades out, ``change`` swaps
+// it, the new fades in. One change at a time per part, in order (a job closed while the
+// next one opens). The returned function takes ``change`` and resolves once it is made.
+const FADE_MS = 200; // as the CSS opacity transition on the parts (.faded)
+const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
+// No motion: the system asks for less, or lightweight graphics is on (Settings, theme.js).
+function motionOff() {
+  return reducedMotion.matches || "lite" in document.documentElement.dataset;
+}
+function fader(...ids) {
+  let last = Promise.resolve();
+  return (change) => {
+    const parts = ids.map((id) => document.getElementById(id));
+    last = last.then(() => new Promise((resolve) => {
+      parts.forEach((p) => p.classList.add("faded"));
+      setTimeout(() => {
+        try {
+          change();
+        } finally {
+          parts.forEach((p) => p.classList.remove("faded"));
+          resolve();
+        }
+      }, motionOff() ? 0 : FADE_MS);
+    })); // prettier-ignore
+    return last;
+  };
+}
+
+const swapTracklist = fader("tracklist", "outfolder");
+let tracklistShown = null; // the job the Tracklist and Output folder are about (null: none)
+let tracklistPuts = 0; // a fade that a newer put overtook draws nothing
+
+// What the Tracklist and Output folder show, all of it through here: ``render`` draws it,
+// for job ``id`` (null: no job). Another job's (or none) fades in; the same job's (an
+// edit, its folder moved, an error) is drawn in place.
+function putTracklist(id, render) {
+  const put = ++tracklistPuts;
+  if (tracklistShown === id) return render();
+  tracklistShown = id;
+  swapTracklist(() => put === tracklistPuts && render());
+}
 
 const TRACKLIST_WAIT_MS = 250; // after the last edit (a typed title: one request, not one per key)
 let tracklistFor = null; // the job it shows
@@ -281,8 +324,11 @@ function clearTracklist() {
   tracklistFor = null;
   clearTimeout(tracklistTimer);
   tracklistAsked += 1;
-  tracklistEmpty("Open a job to see the tracks its export will write.",
-                 "Open a job to see where its export will go."); // prettier-ignore
+  putTracklist(null, () => {
+    if (tracklistFor !== null) return; // the next job's is on its way: no "open a job" between
+    tracklistEmpty("Open a job to see the tracks its export will write.",
+                   "Open a job to see where its export will go."); // prettier-ignore
+  });
 }
 
 function showTracklist(id, planJson) {
@@ -299,11 +345,13 @@ function showTracklist(id, planJson) {
       if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || res.statusText);
       t = await res.json();
     } catch (e) {
-      if (asked === tracklistAsked) tracklistEmpty(`Tracklist unavailable: ${e.message}`);
+      if (asked === tracklistAsked && tracklistFor === id) {
+        putTracklist(id, () => tracklistEmpty(`Tracklist unavailable: ${e.message}`));
+      }
       return;
     }
     if (asked !== tracklistAsked || tracklistFor !== id) return; // a newer edit, or closed
-    renderTracklist(t, lastJobs.find((j) => j.id === id));
+    putTracklist(id, () => renderTracklist(t, lastJobs.find((j) => j.id === id)));
   }, TRACKLIST_WAIT_MS);
 }
 
@@ -343,6 +391,20 @@ function renderTracklist(t, job) {
   );
   document.getElementById("tracklist").replaceChildren(head, table);
   renderFolder(t);
+}
+
+// The colour theme (theme.js applies it; it is this browser's, not the server's).
+function setupTheme() {
+  const select = document.getElementById("theme");
+  const themes = window.livesplitterTheme;
+  select.replaceChildren(...themes.THEMES.map((t) => el("option", { value: t.id }, t.name)));
+  select.value = themes.get();
+  select.addEventListener("change", () => themes.set(select.value));
+  window.addEventListener("themechange", (e) => (select.value = e.detail.id)); // set in another tab
+  const lite = document.getElementById("lite");
+  lite.checked = themes.lite();
+  lite.addEventListener("change", () => themes.setLite(lite.checked));
+  window.addEventListener("litechange", (e) => (lite.checked = e.detail.on));
 }
 
 // Live albums in a folder of their own in the artist's (the Output folder section).
@@ -388,17 +450,66 @@ function fileIcon(name) {
   return "🎵";
 }
 
+// Folders in the tree collapse (their toggle, or a click on the line): which ones is this
+// browser's choice, kept across jobs by what each folder is ("root", "artist", "live",
+// "album"), not by its depth: the live-albums folder moves the album a level down.
+const TREE_KEY = "list.tree-collapsed-folders";
+function collapsedFolders() {
+  try {
+    return new Set(JSON.parse(localStorage.getItem(TREE_KEY) || "[]"));
+  } catch {
+    return new Set();
+  }
+}
+
+// Hide every line inside a collapsed folder (the lines are flat, each with its depth).
+function applyCollapse(tree) {
+  let hideBelow = Infinity; // lines deeper than this are inside a collapsed folder
+  for (const li of tree.children) {
+    const depth = Number(li.dataset.depth);
+    if (depth <= hideBelow) hideBelow = Infinity;
+    li.hidden = depth > hideBelow;
+    if (li.hidden || li.dataset.folder === undefined) continue;
+    const open = li.dataset.folder === "open";
+    li.querySelector(".tree-toggle").setAttribute("aria-expanded", String(open));
+    if (!open) hideBelow = depth;
+  }
+}
+
+function toggleFolder(tree, li) {
+  const open = li.dataset.folder !== "open";
+  li.dataset.folder = open ? "open" : "shut";
+  const shut = collapsedFolders();
+  if (open) shut.delete(li.dataset.role);
+  else shut.add(li.dataset.role);
+  try {
+    localStorage.setItem(TREE_KEY, JSON.stringify([...shut]));
+  } catch {
+    /* not kept: fine */
+  }
+  applyCollapse(tree);
+}
+
 function renderFolder(t) {
   const root = t.output_dir.replace(/\/+$/, "");
   const rest = t.folder.startsWith(`${root}/`) ? t.folder.slice(root.length + 1).split("/") : [t.folder];
   const [stateLabel, stateTitle] = FOLDER_STATE[t.folder_state];
+  const shut = collapsedFolders();
   const line = (depth, icon, name, extra = null, cls = "") =>
-    el("li", { class: `tree-line ${cls}`, style: `--depth: ${depth}`, title: name },
+    el("li", { class: `tree-line ${cls}`, style: `--depth: ${depth}`, "data-depth": depth, title: name },
        el("span", { class: "tree-icon", "aria-hidden": "true" }, icon), el("span", { class: "tree-name" }, name), extra); // prettier-ignore
-  const items = [line(0, "📁", root, null, "tree-root")];
+  const folder = (depth, role, name, extra = null, cls = "") => {
+    const li = line(depth, "📁", name, extra, `tree-folder ${cls}`);
+    li.dataset.role = role;
+    li.dataset.folder = shut.has(role) ? "shut" : "open";
+    li.prepend(el("button", { type: "button", class: "tree-toggle", "aria-label": `Show or hide what is in ${name}` }));
+    return li;
+  };
+  const items = [folder(0, "root", root, null, "tree-root")];
   rest.forEach((name, k) => {
     const last = k === rest.length - 1;
-    items.push(line(k + 1, "📁", name,
+    const role = last ? "album" : k === 0 ? "artist" : "live"; // artist > (live albums) > album
+    items.push(folder(k + 1, role, name,
       last ? el("span", { class: `chip tree-state ${t.folder_state}`, title: stateTitle }, stateLabel) : null)); // prettier-ignore
   });
   const depth = rest.length + 1;
@@ -412,9 +523,15 @@ function renderFolder(t) {
                                 showBubble(ev.currentTarget ?? copy, ok ? "Path copied" : "Couldn't copy", !ok);
                               } }); // prettier-ignore
   copy.innerHTML = COPY_ICON;
+  const tree = el("ul", { class: "tree" }, ...items);
+  tree.addEventListener("click", (ev) => {
+    const li = ev.target.closest(".tree-folder");
+    if (li && !ev.target.closest(".tree-state")) toggleFolder(tree, li);
+  });
+  applyCollapse(tree);
   document.getElementById("outfolder").replaceChildren(
     el("div", { class: "tree-head small muted" }, `${t.files.length} files`, copy),
-    el("ul", { class: "tree" }, ...items),
+    tree,
   );
 }
 
@@ -430,26 +547,7 @@ function dockEmpty(text) {
   body.replaceChildren(el("p", { class: "dock-empty muted" }, text));
 }
 
-// What the dock shows changes with a fade: the old fades out, ``change`` swaps it, the
-// new fades in. One change at a time, in order (a job closed while the next one opens).
-const FADE_MS = 200; // as .dock-fade's transition
-const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
-let dockSwap = Promise.resolve();
-function swapDock(change) {
-  const parts = [document.getElementById("dock-title"), document.getElementById("dock-body")];
-  dockSwap = dockSwap.then(() => new Promise((resolve) => {
-    parts.forEach((p) => p.classList.add("dock-faded"));
-    setTimeout(() => {
-      try {
-        change();
-      } finally {
-        parts.forEach((p) => p.classList.remove("dock-faded"));
-        resolve();
-      }
-    }, reducedMotion.matches ? 0 : FADE_MS);
-  })); // prettier-ignore
-  return dockSwap;
-}
+const swapDock = fader("dock-title", "dock-body");
 
 function clearDock() {
   if (!dock) return;
@@ -694,5 +792,6 @@ const folderMessage = (text, error = false) => {
 setupFolder("input", "choose-input", "input-dir", folderMessage);
 setupFolder("output", "choose-output", "output-dir", folderMessage);
 setupLiveFolder();
+setupTheme();
 loop();
 loadSettings().catch(() => {});

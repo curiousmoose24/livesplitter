@@ -5,6 +5,7 @@ import gzip
 import json
 import logging
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -768,6 +769,24 @@ def test_rerun_goes_back_to_review_for_an_auto_job(client: TestClient, store: Jo
     assert not store.get(record.id).auto_export
     assert client.service.worker.run_once()  # type: ignore[attr-defined]
     assert store.get(record.id).status is JobStatus.awaiting_review
+
+
+def test_every_theme_has_its_colours_and_applies_before_the_page_draws(client: TestClient) -> None:
+    static = ROOT / "livesplitter/ui/static"
+    listed = r'\["([a-z-]+)", "[^"]+", (?:null|"(?:light|dark)")\]'
+    ids = re.findall(listed, (static / "theme.js").read_text())
+    css = (static / "style.css").read_text()
+    assert {"system", "light", "dark", "catppuccin-mocha", "nord"} <= set(ids)
+    tokens = ("--bg", "--panel", "--chip", "--line", "--text", "--muted", "--accent",
+              "--accent-text", "--high", "--mid", "--low", "--wave", "--progress",
+              "color-scheme")  # fmt: skip
+    for theme in set(ids) - {"system", "light", "dark"}:  # those three: :root and data-scheme
+        block = css.split(f':root[data-theme="{theme}"] {{', 1)[1].split("}", 1)[0]
+        assert all(f"{t}:" in block for t in tokens), theme
+    for page in ("/", "/review/x"):  # in the head, before the stylesheet's colours are drawn
+        html = client.get(page).text
+        assert html.index("/static/theme.js") < html.index("<body")
+        assert html.index("/static/theme.js") < html.index('type="module"')
 
 
 def test_browser_errors_reach_the_server_log(

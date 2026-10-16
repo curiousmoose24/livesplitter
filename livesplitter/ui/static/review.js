@@ -38,12 +38,11 @@ import {
 
 const POLL_MS = 1500; // while the job runs: its progress reads as live
 const CHECK_S = 5; // "check cut" plays this much either side
-const COLORS = {
-  high: "rgba(46, 158, 91, 0.22)",
-  mid: "rgba(217, 154, 30, 0.28)",
-  low: "rgba(214, 69, 69, 0.28)",
-};
-const DELETED_COLOR = "rgba(128, 128, 128, 0.18)"; // a deleted track: not exported
+// A track's tint on the waveform, by confidence: the theme's colours (style.css tokens),
+// resolved by the browser where the regions are drawn, so a new theme recolours them.
+const tint = (token, pct) => `color-mix(in srgb, var(${token}) ${pct}%, transparent)`;
+const COLORS = { high: tint("--high", 22), mid: tint("--mid", 28), low: tint("--low", 28) };
+const DELETED_COLOR = tint("--muted", 18); // a deleted track: not exported
 const ALBUM_FIELDS = ["artist", "date", "venue_intro", "venue", "city"];
 const EMBED = document.documentElement.classList.contains("embed");
 const START_COVER = new URLSearchParams(location.search).get("cover"); // the list preloaded it
