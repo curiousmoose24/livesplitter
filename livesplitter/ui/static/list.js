@@ -25,8 +25,17 @@ let openId = jobInHash(); // the job shown in place
 let openRow = null; // its row with the review page in it
 let closingRow = null; // the previous one, while it slides shut
 const MIN_FRAME_PX = 200;
-const LOADING_PX = 240; // the height it opens to while its page loads
-const SLIDE_MS = 320; // as .review-wrap's transition (and a fallback when there's none)
+const LOADING_PX = 240; // the height it opens to if its page is slow to come
+const LOADING_WAIT_MS = 250; // till then it waits closed, to slide open once to its height
+// The row's slide open runs alone: the dock's waveform and the tracklist (drawing them is
+// heavy) wait for it to end, so its frames aren't dropped. They are asked for by the page
+// before it is shown, so this is the open row's own promise, made with the row: it settles
+// when the slide has run (from fit), or after SLIDE_WAIT_MAX_MS should its page never come.
+const SLIDE_WAIT_MAX_MS = 3000;
+let slideDone = Promise.resolve();
+let slid = () => {};
+const afterSlide = () => slideDone;
+const SLIDE_MS = 520; // as .review-wrap's transition, open and shut (a fallback when there's none)
 
 function jobInHash() {
   return new URLSearchParams(location.hash.slice(1)).get("job");
@@ -138,13 +147,17 @@ function linkCell(job) {
 function fit(frame, wrap) {
   const doc = frame.contentDocument;
   const main = doc?.querySelector("main");
-  if (!main) return;
+  if (!main || frame.fitted === doc) return; // once per page ("page-ready", then "load")
+  frame.fitted = doc; // a page loaded again in the frame is measured again
+  frame.fitObserver?.disconnect();
+  setTimeout(slid, motionOff() ? 0 : SLIDE_MS); // it slides open now
   const resize = () => {
     const px = Math.max(MIN_FRAME_PX, Math.ceil(main.getBoundingClientRect().height));
     frame.style.height = `${px}px`;
     if (!wrap.classList.contains("closing")) wrap.style.height = `${px}px`;
   };
-  new ResizeObserver(resize).observe(main);
+  frame.fitObserver = new ResizeObserver(resize);
+  frame.fitObserver.observe(main);
   resize();
 }
 
@@ -200,17 +213,25 @@ function reviewRow(id) {
   const backdrop = el("div", { class: "backdrop", "aria-hidden": "true" });
   setBackdrop(backdrop, coverUrl(job)); // now, while it slides open (preloaded on hover)
   const wrap = el("div", { class: "review-wrap" }, backdrop, frame);
-  frame.addEventListener("load", () => {
+  // Shown once its page has drawn ("page-ready", before its pictures have loaded: the
+  // cover and the background fade in on their own); "load" too, should that come first.
+  const show = () => {
     fit(frame, wrap);
     frame.classList.add("shown"); // fades in over the slide
-  });
+  };
+  frame.addEventListener("page-ready", show);
+  frame.addEventListener("load", show);
   frame.addEventListener("cover", (e) => setBackdrop(backdrop, e.detail));
   frame.addEventListener("wave-wanted", (e) => mountDock(id, frame, e.detail));
   frame.addEventListener("plan", (e) => showTracklist(id, e.detail));
   openRow = el("tr", { class: "review-row", "data-id": id }, el("td", { colspan: 7 }, wrap));
-  requestAnimationFrame(() => requestAnimationFrame(() => {
-    if (!wrap.style.height) wrap.style.height = `${LOADING_PX}px`; // slide open while it loads
-  })); // prettier-ignore
+  slideDone = new Promise((go) => (slid = go));
+  setTimeout(slid, SLIDE_WAIT_MAX_MS);
+  // Its page is drawn in a moment, mostly: the row then slides open once, to its height
+  // (fit). A page slow to come opens the row part-way first, so the click shows at once.
+  setTimeout(() => {
+    if (!wrap.style.height) wrap.style.height = `${LOADING_PX}px`;
+  }, LOADING_WAIT_MS);
   return openRow;
 }
 
@@ -336,6 +357,8 @@ function showTracklist(id, planJson) {
   tracklistPlan = planJson;
   clearTimeout(tracklistTimer);
   tracklistTimer = setTimeout(async () => {
+    await afterSlide();
+    if (tracklistFor !== id) return;
     const asked = ++tracklistAsked;
     let t;
     try {
@@ -578,6 +601,8 @@ async function mountDock(id, frame, detail) {
   dock = mine;
   const job = lastJobs.find((j) => j.id === id);
   const holder = el("div", { class: "dock-wave" }, el("p", { class: "dock-empty muted" }, "Loading the waveform…"));
+  await afterSlide();
+  if (dock !== mine) return;
   await swapDock(() => {
     if (dock !== mine) return;
     document.getElementById("dock-title").textContent =
@@ -597,9 +622,7 @@ async function mountDock(id, frame, detail) {
 
 // The keyboard drives the docked waveform too (inside the job's row, its page does).
 document.addEventListener("keydown", (e) => {
-  if (!dock?.wave || e.target.closest?.("dialog")) return;
-  // a focused button, link or summary takes Space and Enter itself (Space must not also play)
-  if ((e.key === " " || e.key === "Enter") && e.target.closest?.("button, a, summary")) return;
+  if (!dock?.wave || e.target.closest?.("dialog")) return; // (handleKey leaves a focused button its keys)
   try {
     handleKey(e, dock.wave, dock.editor);
   } catch {
@@ -613,40 +636,96 @@ function setDockHeight(px) {
   return h;
 }
 
-function setupDock() {
-  const grip = document.getElementById("dock-grip");
-  try {
-    const saved = Number(localStorage.getItem(DOCK_KEY));
-    if (saved) setDockHeight(saved);
-  } catch {
-    /* storage blocked: the default height */
-  }
-  const save = (h) => {
-    try {
-      localStorage.setItem(DOCK_KEY, String(h));
-    } catch {
-      /* this page only */
-    }
-  };
+// A line that is dragged (or moved with arrows) to resize: ``at(event)`` sets the size from
+// where the pointer is and returns it, ``by(step)`` from an arrow key; ``save`` keeps it.
+// A drag ends at pointerup, and also when the browser takes the pointer away (cancelled,
+// the window left): the page is never left in its resizing state.
+function makeGrip(grip, { bodyClass, at, by, steps, save }) {
   grip.addEventListener("pointerdown", (e) => {
     e.preventDefault();
     grip.setPointerCapture(e.pointerId);
-    document.body.classList.add("resizing");
-    const move = (ev) => setDockHeight(window.innerHeight - ev.clientY);
-    const up = (ev) => {
-      save(setDockHeight(window.innerHeight - ev.clientY));
-      document.body.classList.remove("resizing");
+    document.body.classList.add(bodyClass);
+    const move = (ev) => at(ev);
+    const end = (ev) => {
+      if (ev.type === "pointerup") save(at(ev));
+      document.body.classList.remove(bodyClass);
       grip.removeEventListener("pointermove", move);
+      for (const t of ["pointerup", "pointercancel", "lostpointercapture"]) grip.removeEventListener(t, end);
     };
     grip.addEventListener("pointermove", move);
-    grip.addEventListener("pointerup", up, { once: true });
+    for (const t of ["pointerup", "pointercancel", "lostpointercapture"]) grip.addEventListener(t, end);
   });
   grip.addEventListener("keydown", (e) => {
-    const step = { ArrowUp: 20, ArrowDown: -20 }[e.key];
+    const step = steps[e.key];
     if (!step) return;
     e.preventDefault();
-    save(setDockHeight(document.getElementById("dock").getBoundingClientRect().height + step));
+    e.stopPropagation(); // the arrows move the line here, not the waveform's playhead
+    save(by(step));
   });
+}
+
+// localStorage, where it can be used: else the default, and the choice for this page only.
+function stored(key) {
+  try {
+    return Number(localStorage.getItem(key)) || null;
+  } catch {
+    return null;
+  }
+}
+function store(key, value) {
+  try {
+    localStorage.setItem(key, String(value));
+  } catch {
+    /* this page only */
+  }
+}
+
+function setupDock() {
+  const saved = stored(DOCK_KEY);
+  if (saved) setDockHeight(saved);
+  makeGrip(document.getElementById("dock-grip"), {
+    bodyClass: "resizing",
+    at: (ev) => setDockHeight(window.innerHeight - ev.clientY),
+    by: (step) => setDockHeight(document.getElementById("dock").getBoundingClientRect().height + step),
+    steps: { ArrowUp: 20, ArrowDown: -20 },
+    save: (h) => store(DOCK_KEY, h),
+  });
+}
+
+// The line between the jobs and the side pane: dragged (or arrows), it shares the width.
+// The share is this browser's choice; neither pane goes narrower than it can be used.
+const SPLIT_KEY = "list.pane-split";
+const JOBS_MIN_PX = 420;
+const SIDE_MIN_PX = 260;
+
+function setSplit(fraction) {
+  const main = document.querySelector(".app-main");
+  const w = main.getBoundingClientRect().width || window.innerWidth;
+  const lo = Math.min(JOBS_MIN_PX / w, 0.5);
+  const hi = Math.max(1 - SIDE_MIN_PX / w, 0.5);
+  const f = Math.min(Math.max(fraction, lo), hi);
+  main.style.setProperty("--split", f.toFixed(4));
+  document.getElementById("pane-grip").setAttribute("aria-valuenow", String(Math.round(f * 100)));
+  return f;
+}
+
+function setupSplit() {
+  const main = document.querySelector(".app-main");
+  let split = setSplit(stored(SPLIT_KEY) ?? 0.75);
+  makeGrip(document.getElementById("pane-grip"), {
+    bodyClass: "resizing-x",
+    at: (ev) => {
+      const r = main.getBoundingClientRect();
+      return setSplit((ev.clientX - r.left) / r.width);
+    },
+    by: (step) => setSplit(split + step),
+    steps: { ArrowLeft: -0.02, ArrowRight: 0.02 },
+    save: (f) => {
+      split = f;
+      store(SPLIT_KEY, f);
+    },
+  });
+  window.addEventListener("resize", () => setSplit(split)); // the minimums, in a new width
 }
 
 window.addEventListener("hashchange", () => {
@@ -740,12 +819,17 @@ async function refresh() {
     }
     anyRunning = jobs.some((j) => j.progress);
     document.getElementById("empty").hidden = jobs.length > 0;
-    document.getElementById("health").textContent =
-      `${health.pending} pending` + (health.current ? " · working" : "") +
-      (health.worker === false ? " · worker stopped" : "");
+    // nothing to say while the worker runs; it stopping leaves jobs queued, so that is said
+    showHealth(health.worker === false ? "worker stopped: queued jobs wait (restart the container)" : "");
   } catch (e) {
-    document.getElementById("health").textContent = `offline (${e.message})`;
+    showHealth(`offline: ${e.message}`); // the next poll tries again
   }
+}
+
+function showHealth(problem) {
+  const h = document.getElementById("health");
+  h.textContent = problem;
+  h.hidden = !problem;
 }
 
 async function loop() {
@@ -781,6 +865,7 @@ setupAdd(refresh);
 setupSources();
 setupSetlistKey();
 setupDock();
+setupSplit();
 document.getElementById("open-settings").addEventListener("click", () =>
   document.getElementById("settings-dialog").showModal(),
 );

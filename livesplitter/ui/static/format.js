@@ -7,6 +7,8 @@ const $ = (id) => document.getElementById(id);
 // export/cut.py DEFAULT_BITRATE, in kbps
 const DEFAULT_KBPS = { mp3: 192, aac: 192, opus: 128, vorbis: 192 };
 const NAMES = { mp3: "MP3", aac: "AAC", opus: "Opus", vorbis: "Ogg Vorbis" };
+// the format's square on the review page says which, briefly
+const SHORT = { original: "Original", flac: "FLAC", mp3: "MP3", opus: "Opus", aac: "AAC", vorbis: "Vorbis" };
 
 export function formatNote(fmt, kbps) {
   if (fmt === "original") return " in the source's format, cut without re-encoding.";
@@ -34,6 +36,8 @@ export function setupFormat(report) {
     $("bitrate-label").hidden = !lossy;
     kbps.options[0].text = lossy ? `default (${DEFAULT_KBPS[s.export_format]} kbps)` : "default";
     $("format-note").textContent = formatNote(s.export_format, s.export_bitrate_kbps);
+    $("format-caption").textContent = SHORT[s.export_format] ?? s.export_format;
+    $("bitrate-caption").textContent = `${s.export_bitrate_kbps ?? DEFAULT_KBPS[s.export_format] ?? ""}k`;
   }
 
   async function save() {

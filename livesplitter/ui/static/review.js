@@ -64,6 +64,11 @@ let currentRow = -1; // the highlighted segment (timeupdate fires every frame)
 
 // --- messages and state -------------------------------------------------------------
 
+// Clear the message line only if it still says ``text`` (a newer message stays).
+function unsay(text) {
+  if ($("message").textContent === text) say("");
+}
+
 function say(text, error = false) {
   $("message").textContent = text;
   $("message").className = `message small${error ? " error" : ""}`;
@@ -73,7 +78,7 @@ const isDirty = () => plan !== null && JSON.stringify(plan) !== savedJson;
 window.reviewIsDirty = isDirty; // the job list asks before closing this page's row
 
 function updateDirty() {
-  $("dirty").textContent = isDirty() ? "unsaved changes" : "";
+  $("dirty").textContent = isDirty() ? "· unsaved changes" : "";
   wave?.setUndo(history.length > 0);
   // in a job's row: the list shows what export would write for this plan (every edit)
   if (plan) window.frameElement?.dispatchEvent(new CustomEvent("plan", { detail: JSON.stringify(plan) }));
@@ -95,6 +100,7 @@ function showJob() {
 
 function setPlan(newPlan) {
   plan = newPlan;
+  statsOpen.clear(); // another plan (loaded, re-run): its cuts are others
   savedJson = JSON.stringify(plan);
   loadedTitles = JSON.stringify(setlistTitles(plan));
   history = [];
@@ -144,6 +150,7 @@ let coverVersion = 0; // a new upload or lookup: the preview must not come from 
 const coverChoice = () =>
   plan.cover ?? (covers ? (covers.thumbnail ? "thumbnail" : "none") : (START_COVER ?? "none"));
 
+// What the chosen cover is (which album, from where): the menu's and the picture's hover text.
 function coverNote(choice) {
   if (choice === "none") return "No cover art: the tracks get none.";
   if (choice === "thumbnail") return "The video's thumbnail, squared.";
@@ -165,14 +172,14 @@ function showCover() {
   for (const [value, shape] of [["thumbnail", "square"], ["thumbnail_wide", "16:9"]]) {
     const thumb = $("cover").querySelector(`option[value="${value}"]`);
     thumb.disabled = covers !== null && !covers.thumbnail && choice !== value;
-    thumb.textContent = `YouTube thumbnail (${thumb.disabled ? "none for this source" : shape})`;
+    thumb.textContent = `Thumbnail (${thumb.disabled ? "none for this source" : shape})`;
   }
   $("cover").value = choice;
   const img = $("cover-img");
   img.hidden = choice === "none";
   img.classList.toggle("wide", choice === "thumbnail_wide");
   if (!img.hidden) img.src = `/jobs/${jobId}/cover/${choice}.jpg?v=${coverVersion}`;
-  $("cover-note").textContent = coverNote(choice);
+  $("cover").title = img.title = coverNote(choice);
   tellBackdrop(img.hidden ? null : img.src);
 }
 
@@ -236,9 +243,11 @@ $("cover").addEventListener("change", async () => {
   }
   // the one found before, unless the artist has been edited since (or it's an old lookup)
   if (want === "album" && (covers?.album?.artist !== plan.priors.artist || staleAlbum())) {
-    $("cover-note").textContent = "Looking for the album on MusicBrainz and Apple Music…";
+    const looking = "Looking for the album on MusicBrainz and Apple Music…";
+    say(looking);
     try {
       await findAlbum();
+      unsay(looking);
     } catch (e) {
       say(e.status === 404 ? "No album cover found on MusicBrainz for this artist and setlist."
                            : `Album cover lookup failed: ${e.message}`, true); // prettier-ignore
@@ -254,7 +263,8 @@ $("cover-file").addEventListener("change", async () => {
   const file = $("cover-file").files[0];
   $("cover-file").value = "";
   if (!file) return;
-  $("cover-note").textContent = `Uploading ${file.name}…`;
+  const uploading = `Uploading ${file.name}…`;
+  say(uploading);
   try {
     const res = await fetch(`/jobs/${jobId}/cover/file`, {
       method: "PUT", body: file, headers: { "Content-Type": "application/octet-stream" },
@@ -262,6 +272,7 @@ $("cover-file").addEventListener("change", async () => {
     if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || res.statusText);
     covers = await res.json();
     coverVersion += 1;
+    unsay(uploading);
   } catch (e) {
     say(`Picture not used: ${e.message}`, true);
     showCover();
@@ -397,22 +408,53 @@ document.addEventListener("keydown", (e) => handleKey(e, wave, editor));
 
 // --- segment list -------------------------------------------------------------------
 
+// Cuts whose stats are open, by where the cut is (its number changes with a split or merge
+// before it): they stay open when the list is drawn again, and follow a nudged cut.
+const statsOpen = new Set();
+const cutKey = (t) => t.toFixed(2);
+
+// Move cut ``i`` (at ``t``) by ``d`` s; its stats, if open, stay open on it.
+function nudgeCut(i, t, d) {
+  const next = moveCut(plan, i, t + d);
+  if (next && next !== plan && statsOpen.delete(cutKey(t))) {
+    statsOpen.add(cutKey(next.boundaries[i - 1].time_s));
+  }
+  commit(next);
+}
+
 function cutRow(i) {
   const b = plan.boundaries[i - 1];
   const t = b.time_s;
+  // why the cut is there (gap, novelty, energy dip…): behind a button, one per line
+  const key = cutKey(t);
+  const stats = el("ul", { class: "cut-stats", id: `cut-stats-${i}`, hidden: !statsOpen.has(key) },
+                   ...(b.reasons.length ? b.reasons : ["no reasons recorded"]).map((x) => el("li", {}, x))); // prettier-ignore
+  const statsButton = el("button", {
+    type: "button", class: "stats-toggle", title: "why the cut is here",
+    "aria-expanded": String(statsOpen.has(key)), "aria-controls": stats.id,
+    onclick: () => {
+      const open = stats.hidden;
+      stats.hidden = !open;
+      statsButton.setAttribute("aria-expanded", String(open));
+      if (open) statsOpen.add(key);
+      else statsOpen.delete(key);
+    },
+  }, "Stats"); // prettier-ignore
   const nudge = (d) =>
     el("button", { type: "button", title: `move the cut ${d > 0 ? "+" : ""}${d} s`,
-                   onclick: () => commit(moveCut(plan, i, t + d)) },
+                   onclick: () => nudgeCut(i, t, d) },
        `${d > 0 ? "+" : "−"}${Math.abs(d)}`); // prettier-ignore
   return el(
     "li",
     { class: "cut", "data-cut": i },
     el("span", { class: "when" }, `✂ ${clock(t, 1)}`),
     el("span", { class: `conf ${confidenceLevel(b.confidence)}` }, b.confidence.toFixed(2)),
-    el("span", { class: "reasons" }, b.reasons.join(" · ")),
+    statsButton,
+    el("span", { class: "spacer" }),
     nudge(-1), nudge(-0.1), nudge(0.1), nudge(1),
     el("button", { type: "button", title: "play 5 s either side", onclick: () => checkCut(t) },
        "◀▶ Check"), // prettier-ignore
+    stats,
   );
 }
 
@@ -495,7 +537,7 @@ function renderBulk() {
   const extras = [...groups.intro, ...groups.banter, ...groups.outro];
   const allGone = extras.length > 0 && extras.every((i) => plan.segments[i].skip);
   const all = $("delete-extras");
-  all.textContent = `${allGone ? "Restore" : "Delete"} all extras`;
+  all.textContent = allGone ? "Restore all" : "All extras"; // beside the "Delete" square
   all.className = allGone ? "" : "danger";
   all.disabled = extras.length === 0;
   all.title = extras.length
@@ -506,7 +548,7 @@ function renderBulk() {
     const idx = groups[group];
     const restore = idx.length > 0 && idx.every((i) => plan.segments[i].skip);
     const button = $(b.id);
-    button.textContent = `${restore ? "Restore" : "Delete"} ${b.name}`;
+    button.textContent = restore ? `Restore ${b.name}` : b.name[0].toUpperCase() + b.name.slice(1);
     button.className = restore ? "" : "danger";
     button.disabled = idx.length === 0;
     const n = idx.length > 1 ? ` (${idx.length} tracks)` : "";
@@ -659,4 +701,6 @@ refresh()
       poll();
     } else if (!job.plan) say("No plan yet.");
   })
-  .catch((e) => say(`Could not load the job: ${e.message}`, true));
+  .catch((e) => say(`Could not load the job: ${e.message}`, true))
+  // drawn (pictures still on their way): the job list shows this page now, not at "load"
+  .finally(() => window.frameElement?.dispatchEvent(new CustomEvent("page-ready")));

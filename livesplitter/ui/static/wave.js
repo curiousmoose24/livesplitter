@@ -249,8 +249,17 @@ export async function createWave(root, { jobId, duration, editor }) {
 
 // The keyboard: space play/pause, [ ] previous/next cut, c check, s split, f follow,
 // + − zoom, ← → seek 5 s, Ctrl+Z undo. ``wave`` may be null (not loaded): the edits still go to the editor.
+// How the focus got where it is: Tab (keyboard navigation) or a pointer. A button reached
+// with Tab takes Space and Enter itself; one only clicked keeps the focus, and Space then
+// plays rather than pressing it again (deleting or exporting twice).
+let tabbing = false;
+document.addEventListener("keydown", (e) => e.key === "Tab" && (tabbing = true), true);
+document.addEventListener("pointerdown", () => (tabbing = false), true);
+
 export function handleKey(e, wave, editor) {
   if (e.target.closest?.("input, select, textarea") || editor.disabled()) return false;
+  const control = e.target.closest?.("button, a, summary");
+  if (control && (e.key === " " || e.key === "Enter") && (tabbing || e.key === "Enter")) return false;
   if ((e.ctrlKey || e.metaKey) && e.key === "z") {
     e.preventDefault();
     editor.undo();
