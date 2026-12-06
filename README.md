@@ -261,4 +261,12 @@ move albums into the library yourself.
   (LGPL 2.1) and the [AcoustID](https://acoustid.org) web service (free for
   non-commercial use); Shazam lookups use the unofficial
   [shazamio](https://github.com/shazamio/ShazamIO) (MIT).
+- The lite image's sound events use EfficientAT's mn10 by Florian Schmid et al.,
+  "Efficient Large-Scale Audio Tagging via Transformer-to-CNN Knowledge Distillation"
+  (2023): code and weights from https://github.com/fschmid56/EfficientAT (MIT), exported
+  to ONNX when the image is built (`docker/export_mn10.py`).
 - Test audio: see `tests/fixtures/audio/README.md`.
+
+## License
+
+MIT, see `LICENSE`. The third-party models and tools above keep their own licenses.

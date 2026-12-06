@@ -40,7 +40,7 @@ COPY --from=build /opt/venv /opt/venv
 
 # The app on top: a small layer, the only one a code change rebuilds.
 ENV PIP_DISABLE_PIP_VERSION_CHECK=1 PIP_ROOT_USER_ACTION=ignore PIP_NO_CACHE_DIR=1
-COPY pyproject.toml README.md /src/
+COPY pyproject.toml README.md LICENSE /src/
 COPY livesplitter /src/livesplitter
 RUN /opt/venv/bin/pip install --no-deps /src && rm -rf /src
 ARG REQUIRE_SM61=true
