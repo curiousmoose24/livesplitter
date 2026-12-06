@@ -1,0 +1,49 @@
+# livesplitter "lite": the same app on port 8767, with the small sound-event tagger
+# (EfficientAT mn10 on ONNX Runtime) and no PyTorch (docker/Dockerfile.lite). Its own jobs,
+# scratch, watch folder and output folder, so it never takes the main container's inbox
+# files or writes over its albums.
+#
+# Not run from here: ~/docker/livesplitter-lite/compose.yml includes it with
+# `project_directory: .`, so the relative paths below are that folder's (./config, ./work,
+# ./inbox there; the build context ../livesplitter is this repo next to it).
+# From ~/docker/livesplitter-lite: `docker compose up -d --build`.
+services:
+  livesplitter-lite:
+    image: livesplitter-lite:latest
+    build:
+      context: ../livesplitter
+      dockerfile: docker/Dockerfile.lite
+    container_name: livesplitter-lite
+    restart: unless-stopped
+    environment:
+      - PUID=1000
+      - PGID=1000
+      - TZ=UTC
+      - CS_DEVICE=auto              # Whisper on the GPU when it is passed through (the tagger: CPU)
+      - CS_EVENTS_MODEL=efficientat_mn10_as
+      - CS_GAP_POLICY=separate_if_long
+      - CS_FETCH_COMMENTS=true        # setlists from YouTube comments (slower downloads)
+      - CS_UPDATE_YTDLP=true
+      - CS_SETLISTFM_API_KEY=${SETLISTFM_API_KEY:-}
+      - CS_MUSICBRAINZ_USER_AGENT=livesplitter/0.1 ( you@example.com )
+      - CS_INPUT_ROOT=/music
+      - CS_OUTPUT_ROOT=/music
+      - CS_OUTPUT_DIR=/music/concert-staging-lite  # apart from the main container's staging
+      - CS_FINGERPRINT_ENABLED=false
+      - CS_ACOUSTID_API_KEY=${ACOUSTID_API_KEY:-}
+    volumes:
+      - ./config:/config            # its own jobs.db, settings, logs (SSD)
+      - ./work:/work                # its own scratch
+      - ./inbox:/input              # its own watch folder: not the main container's inbox
+      - ${MUSIC_DIR:-/srv/music}:/music
+    ports:
+      - "8767:8765"                 # the main container is on 8766
+    labels:
+      - com.centurylinklabs.watchtower.enable=false
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
