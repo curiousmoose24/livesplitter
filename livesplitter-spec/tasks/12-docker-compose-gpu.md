@@ -32,7 +32,7 @@ Put this in `docker/`.
        environment:
          - PUID=1000
          - PGID=1000
-         - TZ=UTC
+         - TZ=${TZ:-UTC}
          - CS_DEVICE=auto
          - CS_GAP_POLICY=to_previous
          - CS_SETLISTFM_API_KEY=${SETLISTFM_API_KEY}
@@ -40,8 +40,8 @@ Put this in `docker/`.
        volumes:
          - ./config:/config
          - ./work:/work
-         - ${INBOX_DIR:-/srv/music/concert-inbox}:/input
-         - ${MUSIC_DIR:-/srv/music}:/music  # CS_INPUT_ROOT=CS_OUTPUT_ROOT=/music, CS_OUTPUT_DIR=/music/concert-staging
+         - ${INBOX_DIR:-./inbox}:/input
+         - ${MUSIC_DIR:-./music}:/music  # CS_INPUT_ROOT=CS_OUTPUT_ROOT=/music, CS_OUTPUT_DIR=/music/concert-staging
        ports:
          - "8765:8765"
        deploy:

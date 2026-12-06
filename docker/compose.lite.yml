@@ -7,9 +7,11 @@
 # `project_directory: .`, so the relative paths below are that folder's (./config, ./work,
 # ./inbox there; the build context ../livesplitter is this repo next to it).
 # From ~/docker/livesplitter-lite: `docker compose up -d --build`.
+# Or alone (no repo): copy this file to a folder as compose.yml, with a .env, and
+# `docker compose up -d` pulls the published image.
 services:
   livesplitter-lite:
-    image: livesplitter-lite:latest
+    image: ghcr.io/curiousmoose24/livesplitter-lite:${LIVESPLITTER_TAG:-latest}
     build:
       context: ../livesplitter
       dockerfile: docker/Dockerfile.lite
@@ -18,7 +20,7 @@ services:
     environment:
       - PUID=1000
       - PGID=1000
-      - TZ=UTC
+      - TZ=${TZ:-UTC}
       - CS_DEVICE=auto              # Whisper on the GPU when it is passed through (the tagger: CPU)
       - CS_EVENTS_MODEL=efficientat_mn10_as
       - CS_GAP_POLICY=separate_if_long
@@ -35,7 +37,7 @@ services:
       - ./config:/config            # its own jobs.db, settings, logs (SSD)
       - ./work:/work                # its own scratch
       - ./inbox:/input              # its own watch folder: not the main container's inbox
-      - ${MUSIC_DIR:-/srv/music}:/music
+      - ${MUSIC_DIR:-./music}:/music
     ports:
       - "8767:8765"                 # the main container is on 8766
     labels:

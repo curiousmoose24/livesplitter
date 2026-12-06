@@ -141,7 +141,7 @@ Host requirements: the NVIDIA driver and `nvidia-container-toolkit`
 
 ```sh
 # media folders first, owned by PUID:PGID (Docker would create them as root)
-install -d -o 1000 -g 1000 /srv/music/concert-inbox /srv/music/concert-staging
+install -d -o 1000 -g 1000 ./inbox ./music/concert-staging   # or your INBOX_DIR, MUSIC_DIR
 cd ~/docker/livesplitter && cp .env.example .env    # folders and API keys, see below
 docker compose up -d --build
 docker logs livesplitter | grep '"compute"'   # "device": "cuda", "capability": "sm_61"
@@ -161,8 +161,8 @@ and removing that one goes back to the `.env` key. The key is never shown again 
   allows. `/input` is the watch folder. `/music` is the library: albums go to
   `CS_OUTPUT_DIR` (`/music/concert-staging`).
 - **Folders:** in `.env`, `INBOX_DIR` and `MUSIC_DIR` are the server folders mounted at
-  `/input` and `/music` (defaults: `/srv/music/concert-inbox` and
-  `/srv/music`); change them and `docker compose up -d`. Within those mounts,
+  `/input` and `/music` (defaults: `./inbox` and
+  `./music`, next to `compose.yml`); change them and `docker compose up -d`. Within those mounts,
   the job list page's **Folders** panel picks the **default input folder** (watched;
   uploads land there; under `CS_INPUT_ROOT=/music`, or `/input` itself) and the **default
   output folder** (under `CS_OUTPUT_ROOT=/music`; a job's page has the same picker, next
@@ -184,8 +184,9 @@ and removing that one goes back to the `.env` key. The key is never shown again 
   or `TORCH_INDEX`. Without the `deploy:` GPU block, the log shows `"device": "cpu"`
   and jobs still complete, more slowly. For a CPU-only host, build with
   `--build-arg TORCH_INDEX=https://download.pytorch.org/whl/cpu --build-arg REQUIRE_SM61=false`.
-- **Watchtower** skips the container (label in `compose.yml`): the image is built
-  locally. Rebuild it after `git pull` with `docker compose up -d --build`.
+- **Watchtower** skips the container (label in `compose.yml`): pick the version with
+  `LIVESPLITTER_TAG` and update deliberately. From a checkout, rebuild after `git pull`
+  with `docker compose up -d --build`.
 - **Firewall:** ports published by Docker bypass UFW (Docker writes its own iptables
   rules), so a UFW rule alone does not keep 8765 off the internet. Bind the port to the
   LAN or tailnet address in `compose.yml`, e.g. `"192.168.1.10:8765:8765"` or
@@ -193,6 +194,28 @@ and removing that one goes back to the `.env` key. The key is never shown again 
   Then allow it in UFW for the LAN or tailnet only, e.g.
   `sudo ufw allow from 192.168.1.0/24 to any port 8765 proto tcp` and
   `sudo ufw allow in on tailscale0 to any port 8765 proto tcp`.
+
+## Published images
+
+Each version tag (`v0.1.0`) builds both images on GitHub Actions
+(`.github/workflows/images.yml`) and pushes them to GitHub Container Registry:
+
+- `ghcr.io/curiousmoose24/livesplitter`: PANNs CNN14 on PyTorch (GPU, CPU fallback), ~13 GB
+- `ghcr.io/curiousmoose24/livesplitter-lite`: EfficientAT mn10 on ONNX Runtime, no PyTorch, ~5 GB
+
+Tags: the version (`0.1.0`, `0.1`) and `latest`. Running from them needs no checkout:
+
+```sh
+mkdir -p ~/docker/livesplitter && cd ~/docker/livesplitter
+curl -LO https://raw.githubusercontent.com/curiousmoose24/livesplitter/main/compose.yml
+curl -L -o .env https://raw.githubusercontent.com/curiousmoose24/livesplitter/main/.env.example
+# edit .env (folders, TZ, keys), then:
+docker compose up -d     # pulls the image; models download to ./config on first use
+```
+
+For the lite image, use `docker/compose.lite.yml` as the `compose.yml` instead (port
+8767). Both still need the NVIDIA driver and `nvidia-container-toolkit` for the GPU, or
+delete the `deploy:` block to run on the CPU.
 
 ## Output and beets
 

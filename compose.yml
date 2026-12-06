@@ -1,7 +1,8 @@
-# livesplitter. From this folder (~/docker/livesplitter): `docker compose up -d --build`.
+# livesplitter. With this repo checked out: `docker compose up -d --build` builds the image
+# here. With only this file (and a .env): `docker compose up -d` pulls the published image.
 services:
   livesplitter:
-    image: livesplitter:latest
+    image: ghcr.io/curiousmoose24/livesplitter:${LIVESPLITTER_TAG:-latest}
     build:
       context: .
       dockerfile: docker/Dockerfile
@@ -10,7 +11,7 @@ services:
     environment:
       - PUID=1000
       - PGID=1000
-      - TZ=UTC
+      - TZ=${TZ:-UTC}
       - CS_DEVICE=auto              # cuda when the GPU is passed through, else cpu
       - CS_GAP_POLICY=separate_if_long  # talk of 45 s or more becomes its own Banter track
       - CS_FETCH_COMMENTS=true          # setlists from YouTube comments (slower downloads)
@@ -26,12 +27,12 @@ services:
       - ./config:/config            # SSD: jobs.db, model weights, caches, logs
       - ./work:/work                # SSD scratch (or tmpfs, see the README)
       # host folders: set INBOX_DIR and MUSIC_DIR in .env (defaults below), then restart
-      - ${INBOX_DIR:-/srv/music/concert-inbox}:/input  # the default watch folder
-      - ${MUSIC_DIR:-/srv/music}:/music  # the library: the UI's pickers browse it
+      - ${INBOX_DIR:-./inbox}:/input  # the default watch folder
+      - ${MUSIC_DIR:-./music}:/music  # the library: the UI's pickers browse it
     ports:
       - "8766:8765"                 # no auth: LAN/tailnet only (UFW), see the README
     labels:
-      - com.centurylinklabs.watchtower.enable=false  # built locally, nothing to pull
+      - com.centurylinklabs.watchtower.enable=false  # update deliberately (LIVESPLITTER_TAG)
     deploy:
       resources:
         reservations:

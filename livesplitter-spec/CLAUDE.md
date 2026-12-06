@@ -49,7 +49,7 @@ tests/
 - **Docker:** Docker Compose v2. Follow the house pattern:
   - `restart: unless-stopped`
   - `PUID`/`PGID` 1000
-  - `TZ=UTC`
+  - `TZ` from `.env` (the image's default: UTC)
   - compose file at `~/docker/<service>/compose.yml`
 - **Storage:** media lives on a BTRFS RAID1 array. Keep SQLite and other config/state on the SSD config volume, never on the array, because copy-on-write causes latency.
 - **Downstream:** output feeds a Navidrome music library. Contiguous, gapless cuts matter.
