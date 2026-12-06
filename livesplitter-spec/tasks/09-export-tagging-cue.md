@@ -17,7 +17,7 @@ Put this in `livesplitter/export/`, with one entry point: `export(plan, assets, 
    ```
    - Sanitize the names for the filesystem.
    - `NN` is zero-padded to the total track count.
-   - If the date is unknown, use `Unknown Date`.
+   - If the date is unknown, the folder is the venue alone (no `Unknown Date`).
 3. **Tags (mutagen), written to FLAC (Vorbis comments), MP3 (ID3v2.4) and M4A:**
    - `artist`, `albumartist`
    - `album` = `Venue`, preceded by its intro when the source had one (`Live on KEXP`). The date has its own tag and is in the folder name.
@@ -53,8 +53,8 @@ This output may go into a beets-managed library. beets tends to re-match live tr
   - A plan with a track shorter than 0.1 s (a few codec frames) can't be stream-copied, so it is cut exactly instead. The same happens if the segment muxer writes the wrong number of files.
 - **Timeline:** cuts are in decoded samples from the first sample, like the analysis WAV, so a non-zero stream start time doesn't shift them. If the container's duration and the decoded length differ by more than 0.5 s (timestamp gaps), copy mode would cut by the wrong timeline, so export falls back to sample-exact cutting.
 - **Naming:**
-  - Album folder: `YYYY-MM-DD - Venue`, then just the date, then the source title, then `Unknown Date`.
-  - Album tag: `<venue_intro> <venue>` (`Live at Wembley Stadium`), or the venue alone. A city counts only with an intro (`Live in Moscow`). Without either, the source title, then `Live`. No date.
+  - Album folder: `YYYY-MM-DD - Venue`, or whichever of the two is known, then the source title, then the album title (`Live`).
+  - Album tag: `<venue_intro> <venue>` (`Live at Wembley Stadium`, or the user's own intro: `Recorded at Studio 4`), or the venue alone. `cs resplit` reads the intro back as whatever precedes the venue (or city) in the album title. A city counts only with an intro (`Live in Moscow`). Without either, the source title, then `Live`. No date.
   - `cs resplit` gets the intro back by matching the cue's album title against `REM VENUE` or `REM CITY`.
   - The cue sheet carries `REM VENUE` and `REM CITY`, which `cs resplit` reads back. For cue sheets from older exports, whose album title was `YYYY-MM-DD – Venue, City`, it parses that title instead.
   - `NN` is zero-padded to the track count, with at least two digits.
@@ -76,5 +76,7 @@ This output may go into a beets-managed library. beets tends to re-match live tr
 - A plan with every track deleted is refused.
 
 **Addendum — talk in songs (`SplitPlan.talk == "in_songs"`):** `layout.track_groups` gives the segments each track is made of: in each run of kept segments that follow one another (a deleted one breaks a run, since a track is one stretch of audio), every song takes the talk after it, and the run's first song the talk before it; a run without a song keeps its talk as tracks of its own. `layout.as_exported` merges each group into one segment (the song's title and tags, the group's span) before cutting, tagging and the cue sheet, so the tracks stay gapless. `plan.json` keeps the plan as edited (all segments, `talk` included). `ui/static/plan.js` `trackGroups` mirrors the rule; `tests/talk_cases.json` holds the cases both test.
+
+**Addendum — applause (`SplitPlan.applause`):** applause segments join songs like talk, under their own setting (`layout.joins_song`): `"in_songs"` (default) puts each into the song before it (before the first song, into that song); `"separate"` exports each as its own track, "Applause". Talk or applause set apart is a track by itself and splits the run it is in, as a deletion does. `cs resplit` reads "Applause" tracks back as applause segments, with `applause` set to `"separate"`. The tracklist preview marks a track with applause in it (`PreviewTrack.applause`).
 
 **Addendum — live folder:** with `live_folder` (a UI setting, in the job list's Output folder section; off by default) albums go in `output_dir/<Artist>/<live_folder_name>/<album>` (`live_folder_name` defaults to "Live"; one valid folder name, else 422). `export.album_parent` builds the folder for export and the tracklist's folder view alike. `cs resplit` puts an album back in the folder it is in (`export(..., into=album_dir.parent)`), wherever that is. Turning it on or off doesn't move albums already exported; a re-export of one lands in the new place as a new album.

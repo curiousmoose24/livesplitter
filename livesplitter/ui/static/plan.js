@@ -106,11 +106,17 @@ export function mergeWithNext(plan, i) {
     ...keep,
     start_s: a.start_s,
     end_s: b.end_s,
-    kind: a.kind === "song" || b.kind === "song" ? "song" : "banter",
+    kind: mergedKind(a.kind, b.kind),
     skip: Boolean(a.skip && b.skip), // a kept half keeps the whole
   };
   out.segments.splice(i, 2, merged);
   return normalize(out);
+}
+
+// A merge with a song is that song; talk with applause is talk (the applause it earned).
+function mergedKind(a, b) {
+  if (a === "song" || b === "song") return "song";
+  return a === "banter" || b === "banter" ? "banter" : "applause";
 }
 
 export function setTitle(plan, i, title) {
@@ -121,8 +127,10 @@ export function setTitle(plan, i, title) {
   return normalize(out);
 }
 
+export const KINDS = ["song", "banter", "applause"]; // models.SegmentKind
+
 export function setKind(plan, i, kind) {
-  if (kind !== "song" && kind !== "banter") throw new RangeError(`bad kind ${kind}`);
+  if (!KINDS.includes(kind)) throw new RangeError(`bad kind ${kind}`);
   const out = copy(plan);
   out.segments[i].kind = kind;
   return normalize(out);
@@ -168,23 +176,48 @@ export function setTalk(plan, talk) {
   return out;
 }
 
+// How applause is exported: "in_songs" (part of the song it follows; before the first
+// song, of that song) or "separate" (tracks of its own). As talk: only export groups it.
+export function setApplause(plan, applause) {
+  if (applause !== "separate" && applause !== "in_songs") throw new RangeError(`bad applause mode ${applause}`);
+  if ((plan.applause ?? "in_songs") === applause) return plan;
+  const out = copy(plan);
+  out.applause = applause;
+  return out;
+}
+
+// Whether a segment of ``kind`` goes into a song's track (export/layout.py joins_song).
+export function joinsSong(plan, kind) {
+  return (kind === "banter" && plan.talk === "in_songs") ||
+    (kind === "applause" && (plan.applause ?? "in_songs") === "in_songs"); // prettier-ignore
+}
+
 // The segment indexes each exported track is made of, in order (deleted: in none). As
-// export/layout.py track_groups: in "in_songs", each run of kept segments that follow
-// one another gives every song the talk after it, and its first song the talk before it;
-// a run without a song keeps its talk as tracks of its own.
+// export/layout.py track_groups: talk and applause set "in_songs" go into a song's
+// track (each song takes those after it, its run's first song those before it too, in
+// a run of kept segments that follow one another); talk or applause as tracks of their
+// own, and a run without a song, are tracks by themselves.
 export function trackGroups(plan) {
   const segs = plan.segments;
   const runs = [];
+  let current = null; // the run being built: consecutive, kept, joinable
   segs.forEach((s, i) => {
-    if (s.skip) return;
-    const last = runs[runs.length - 1];
-    if (last && last[last.length - 1] === i - 1) last.push(i);
-    else runs.push([i]);
+    if (s.skip) {
+      current = null;
+    } else if (s.kind !== "song" && !joinsSong(plan, s.kind)) {
+      runs.push([i]); // a track of its own: nothing joins across it
+      current = null;
+    } else if (current && current[current.length - 1] === i - 1) {
+      current.push(i);
+    } else {
+      current = [i];
+      runs.push(current);
+    }
   });
   const groups = [];
   for (const run of runs) {
     const songs = run.filter((i) => segs[i].kind === "song");
-    if (plan.talk !== "in_songs" || !songs.length) {
+    if (!songs.length) {
       for (const i of run) groups.push([i]);
       continue;
     }
@@ -205,10 +238,10 @@ export function trackNumbers(plan) {
   return out;
 }
 
-// Whether segment ``i`` is talk that export puts inside a song's track.
+// Whether segment ``i`` is talk or applause that export puts inside a song's track.
 export function inSong(plan, i) {
   const s = plan.segments[i];
-  return plan.talk === "in_songs" && s.kind === "banter" && !s.skip &&
+  return s.kind !== "song" && joinsSong(plan, s.kind) && !s.skip &&
     trackGroups(plan).some((g) => g.length > 1 && g.includes(i)); // prettier-ignore
 }
 

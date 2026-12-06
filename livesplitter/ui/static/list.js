@@ -219,12 +219,15 @@ function reviewRow(id) {
     fit(frame, wrap);
     frame.classList.add("shown"); // fades in over the slide
   };
-  frame.addEventListener("page-ready", show);
+  frame.addEventListener("page-ready", () => {
+    trace("job page drawn");
+    show();
+  });
   frame.addEventListener("load", show);
   frame.addEventListener("cover", (e) => setBackdrop(backdrop, e.detail));
   frame.addEventListener("wave-wanted", (e) => mountDock(id, frame, e.detail));
   frame.addEventListener("plan", (e) => showTracklist(id, e.detail));
-  openRow = el("tr", { class: "review-row", "data-id": id }, el("td", { colspan: 7 }, wrap));
+  openRow = el("tr", { class: "review-row", "data-id": id }, el("td", { colspan: 8 }, wrap));
   slideDone = new Promise((go) => (slid = go));
   setTimeout(slid, SLIDE_WAIT_MAX_MS);
   // Its page is drawn in a moment, mostly: the row then slides open once, to its height
@@ -276,7 +279,11 @@ function closeJob() {
   return true;
 }
 
+// A step of the page's, for a freeze's report (report.js).
+const trace = (text) => window.livesplitterTrace?.(text);
+
 function toggleJob(id) {
+  trace(openId === id ? "job closed" : `job opened ${id.slice(0, 8)}`);
   if (openId === id) return closeJob();
   if (!closeJob()) return false;
   openId = id;
@@ -374,7 +381,10 @@ function showTracklist(id, planJson) {
       return;
     }
     if (asked !== tracklistAsked || tracklistFor !== id) return; // a newer edit, or closed
-    putTracklist(id, () => renderTracklist(t, lastJobs.find((j) => j.id === id)));
+    putTracklist(id, () => {
+      renderTracklist(t, lastJobs.find((j) => j.id === id));
+      trace(`tracklist drawn (${t.tracks.length} tracks)`);
+    });
   }, TRACKLIST_WAIT_MS);
 }
 
@@ -399,6 +409,7 @@ function renderTracklist(t, job) {
     el("tr", { title: x.file },
        el("td", { class: "num" }, String(x.number)),
        el("td", { class: "tl-title" }, x.title, x.talk ? el("span", { class: "chip joined" }, "talk") : null,
+          x.applause ? el("span", { class: "chip joined" }, "applause") : null,
           x.mbid ? el("span", { class: "tl-mb", title: `MusicBrainz recording ${x.mbid}` }, "MB") : null),
        el("td", { class: "num muted" }, clock(x.start_s)),
        el("td", { class: "num" }, clock(x.end_s - x.start_s))), // prettier-ignore
@@ -570,7 +581,7 @@ function dockEmpty(text) {
   body.replaceChildren(el("p", { class: "dock-empty muted" }, text));
 }
 
-const swapDock = fader("dock-title", "dock-body");
+const swapDock = fader("dock-body");
 
 function clearDock() {
   if (!dock) return;
@@ -585,7 +596,6 @@ function clearDock() {
   swapDock(() => {
     wave?.destroy();
     if (dock) return; // the next job's waveform is on its way: no "open a job" between
-    document.getElementById("dock-title").textContent = "Waveform";
     dockEmpty("Open a job to see and play its waveform here.");
   });
 }
@@ -599,14 +609,11 @@ async function mountDock(id, frame, detail) {
   if (!editor) return;
   const mine = { id, wave: null, editor };
   dock = mine;
-  const job = lastJobs.find((j) => j.id === id);
   const holder = el("div", { class: "dock-wave" }, el("p", { class: "dock-empty muted" }, "Loading the waveform…"));
   await afterSlide();
   if (dock !== mine) return;
   await swapDock(() => {
     if (dock !== mine) return;
-    document.getElementById("dock-title").textContent =
-      [job?.artist, job?.date].filter(Boolean).join(" – ") || "Waveform";
     document.getElementById("dock-body").replaceChildren(holder);
   });
   if (dock !== mine) return;
@@ -615,6 +622,7 @@ async function mountDock(id, frame, detail) {
     if (dock !== mine) return wave.destroy(); // closed or switched meanwhile
     mine.wave = wave;
     editor.attachWave(wave);
+    trace("waveform drawn");
   } catch (e) {
     if (dock === mine) dockEmpty(`Waveform unavailable: ${e.message}`);
   }
@@ -692,40 +700,67 @@ function setupDock() {
   });
 }
 
-// The line between the jobs and the side pane: dragged (or arrows), it shares the width.
-// The share is this browser's choice; neither pane goes narrower than it can be used.
+// The lines between the panes, dragged (or arrows): the adding pane's width (default: its
+// box ending level with the logo's name), and the jobs' share of the rest. These are this
+// browser's choices; no pane goes narrower than it can be used.
 const SPLIT_KEY = "list.pane-split";
+const DROP_KEY = "list.drop-width";
 const JOBS_MIN_PX = 420;
 const SIDE_MIN_PX = 260;
+const DROP_MIN_PX = 160;
+const DROP_MAX = 0.4; // of the window's width
+let paneSplit = 0.75;
+let dropWidth = 240;
+
+const appMain = () => document.querySelector(".app-main");
+const mainRect = () => appMain().getBoundingClientRect();
 
 function setSplit(fraction) {
-  const main = document.querySelector(".app-main");
-  const w = main.getBoundingClientRect().width || window.innerWidth;
+  const w = (mainRect().width || window.innerWidth) - dropWidth; // the jobs and the side pane's
   const lo = Math.min(JOBS_MIN_PX / w, 0.5);
   const hi = Math.max(1 - SIDE_MIN_PX / w, 0.5);
   const f = Math.min(Math.max(fraction, lo), hi);
-  main.style.setProperty("--split", f.toFixed(4));
+  appMain().style.setProperty("--split", f.toFixed(4));
   document.getElementById("pane-grip").setAttribute("aria-valuenow", String(Math.round(f * 100)));
   return f;
 }
 
+function setDropWidth(px) {
+  const w = mainRect().width || window.innerWidth;
+  dropWidth = Math.round(Math.min(Math.max(px, DROP_MIN_PX), w * DROP_MAX));
+  appMain().style.setProperty("--drop-w", `${dropWidth}px`);
+  paneSplit = setSplit(paneSplit); // the minimums, in the width left
+  return dropWidth;
+}
+
+// The default: the box (inset by the pane's padding) ends where "livesplitter" does.
+function logoWidth() {
+  const name = document.querySelector(".brand-head .brand");
+  const inset = parseFloat(getComputedStyle(document.body).getPropertyValue("--line-inset")) || 14;
+  return name.getBoundingClientRect().right - mainRect().left + inset;
+}
+
 function setupSplit() {
-  const main = document.querySelector(".app-main");
-  let split = setSplit(stored(SPLIT_KEY) ?? 0.75);
+  paneSplit = stored(SPLIT_KEY) ?? paneSplit;
+  setDropWidth(stored(DROP_KEY) ?? logoWidth());
+  makeGrip(document.getElementById("drop-grip"), {
+    bodyClass: "resizing-x",
+    at: (ev) => setDropWidth(ev.clientX - mainRect().left),
+    by: (step) => setDropWidth(dropWidth + step),
+    steps: { ArrowLeft: -10, ArrowRight: 10 },
+    save: (px) => store(DROP_KEY, px),
+  });
   makeGrip(document.getElementById("pane-grip"), {
     bodyClass: "resizing-x",
-    at: (ev) => {
-      const r = main.getBoundingClientRect();
-      return setSplit((ev.clientX - r.left) / r.width);
-    },
-    by: (step) => setSplit(split + step),
+    at: (ev) => setSplit((ev.clientX - mainRect().left - dropWidth) / (mainRect().width - dropWidth)),
+    by: (step) => setSplit(paneSplit + step),
     steps: { ArrowLeft: -0.02, ArrowRight: 0.02 },
     save: (f) => {
-      split = f;
+      paneSplit = f;
       store(SPLIT_KEY, f);
     },
   });
-  window.addEventListener("resize", () => setSplit(split)); // the minimums, in a new width
+  window.addEventListener("resize", () => setDropWidth(dropWidth)); // the limits, in a new width
 }
 
 window.addEventListener("hashchange", () => {
@@ -743,7 +778,7 @@ function rows(job) {
   const out = [main];
   if (job.progress) {
     out.push(el("tr", { class: "clickable progress-row", onclick: () => toggleJob(job.id) },
-                el("td", { colspan: 7 }, progressView(job.progress)))); // prettier-ignore
+                el("td", { colspan: 8 }, progressView(job.progress)))); // prettier-ignore
   }
   if (job.id === openId) out.push(reviewRow(job.id));
   else if (closingRow?.dataset.id === job.id) out.push(closingRow);
@@ -788,7 +823,7 @@ function row(job) {
       onpointerenter: () => preloadCover(job), onfocusin: () => preloadCover(job),
       "data-job": job.id, "aria-expanded": String(isOpen) }, // prettier-ignore
     el("td", { class: "status" }, el("span", { class: "chevron", "aria-hidden": "true" }, "▸"),
-       el("span", { class: `chip status-${job.status}` }, statusText(job)), trashButton(job)), // prettier-ignore
+       el("span", { class: `chip status-${job.status}` }, statusText(job))), // prettier-ignore
     el("td", {}, artist),
     el("td", {}, job.date || "—"),
     el("td", { class: "num" }, job.n_segments ? String(job.n_segments) : "—"),
@@ -799,6 +834,7 @@ function row(job) {
     ),
     linkCell(job),
     el("td", { class: "wide small muted" }, new Date(job.updated_at).toLocaleString()),
+    el("td", { class: "trash-col" }, trashButton(job)), // at the row's far right
   );
 }
 

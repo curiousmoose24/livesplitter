@@ -464,6 +464,7 @@ def test_mbids_follow_the_setlist_and_survive_title_edits() -> None:
     ("venue", "city", "intro", "album", "folder"),
     [("KEXP", None, "Live on", "Live on KEXP", "2024-05-17 - KEXP"),
      ("The Fillmore", "SF", "Live at", "Live at The Fillmore", "2024-05-17 - The Fillmore"),
+     ("Studio 4", None, "Recorded at", "Recorded at Studio 4", "2024-05-17 - Studio 4"),  # typed
      (None, "Moscow", "Live in", "Live in Moscow", "2024-05-17"),
      ("The Fillmore", "San Francisco", None, "The Fillmore", "2024-05-17 - The Fillmore"),
      (None, "Moscow", None, "Some Video", "2024-05-17"),  # a city alone, unintroduced: no title
@@ -628,21 +629,43 @@ TALK_CASES = json.loads(
 )  # + plan.test.mjs
 
 
-def _talk_plan(codes: list[str], talk: str) -> SplitPlan:
-    """``"s"``/``"b"``: song/banter, ``"-"``: deleted; 10 s each."""
+KIND_CODES = {"s": "song", "b": "banter", "a": "applause"}
+
+
+def _talk_plan(codes: list[str], talk: str, applause: str = "in_songs") -> SplitPlan:
+    """``"s"``/``"b"``/``"a"``: song/banter/applause, ``"-"``: deleted; 10 s each."""
     segs = [
         Segment(index=i, start_s=10.0 * i, end_s=10.0 * (i + 1), title=f"T{i}", confidence=1.0,
-                kind="song" if c[0] == "s" else "banter", skip=c.endswith("-"))
+                kind=KIND_CODES[c[0]], skip=c.endswith("-"))
         for i, c in enumerate(codes)
     ]  # fmt: skip
-    return SplitPlan(job_id="j", segments=segs, priors=PRIORS, talk=talk)
+    return SplitPlan(job_id="j", segments=segs, priors=PRIORS, talk=talk, applause=applause)
 
 
 @pytest.mark.parametrize("case", TALK_CASES, ids=[c["name"] for c in TALK_CASES])
 def test_track_groups(case: dict) -> None:
-    assert layout.track_groups(_talk_plan(case["segs"], "in_songs")) == case["in_songs"]
     separate = [[i] for i, c in enumerate(case["segs"]) if not c.endswith("-")]
-    assert layout.track_groups(_talk_plan(case["segs"], "separate")) == separate
+    if "groups" in case:  # both modes given
+        got = layout.track_groups(_talk_plan(case["segs"], case["talk"], case["applause"]))
+        assert got == case["groups"]
+    else:  # talk in songs, then both as tracks of their own
+        assert layout.track_groups(_talk_plan(case["segs"], "in_songs")) == case["in_songs"]
+    assert layout.track_groups(_talk_plan(case["segs"], "separate", "separate")) == separate
+
+
+def test_applause_in_songs_or_as_tracks_of_its_own(tmp_path: Path) -> None:
+    src = source(tmp_path, "show.flac", "-c:a", "flac", seconds=30)
+    a = assets_for(src)
+    titles, cuts = ["One", "Applause", "Two", "Applause"], [10.0, 14.0, 26.0]
+    plan = plan_for(a.duration_s, cuts, titles, kinds=["song", "applause", "song", "applause"])
+    assert plan.applause == "in_songs"  # the default: in the song it follows, as before
+    tracks = ex.export(plan, a, settings(tmp_path / "in"))
+    assert [t.name for t in tracks] == ["01 - One.flac", "02 - Two.flac"]
+    lengths = [float(probe_json(t, "format=duration")["format"]["duration"]) for t in tracks]
+    assert lengths == pytest.approx([14.0, a.duration_s - 14.0], abs=0.001)
+    own = plan.model_copy(update={"applause": "separate"})
+    names = [t.name for t in ex.export(own, a, settings(tmp_path / "own"))]
+    assert names == ["01 - One.flac", "02 - Applause.flac", "03 - Two.flac", "04 - Applause.flac"]
 
 
 def test_talk_in_songs_is_exported_inside_them(tmp_path: Path) -> None:
@@ -666,3 +689,14 @@ def test_talk_in_songs_is_exported_inside_them(tmp_path: Path) -> None:
     assert cue.count("TRACK") == 2 and "Intro" not in cue
     assert [x.strip() for x in cue.splitlines() if "INDEX" in x] == [
         "INDEX 01 00:00:00", f"INDEX 01 {layout.cue_time(15.0)}"]  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("venue", "fallback", "folder"),
+    [("KEXP", "Some Video", "KEXP"),  # no date: the venue alone, no "Unknown Date"
+     (None, "Some Video", "Some Video"),
+     (None, None, "Live")],
+)  # fmt: skip
+def test_album_folder_without_a_date(venue: str | None, fallback: str | None, folder: str) -> None:
+    got = layout.Album.from_priors(Priors(artist="The Band", venue=venue), fallback_title=fallback)
+    assert got.folder == folder and got.date is None

@@ -17,6 +17,7 @@ import {
   inSong,
   setDeletedMany,
   setTalk,
+  setApplause,
   clock,
   confidenceLevel,
   cutTimes,
@@ -460,7 +461,7 @@ function cutRow(i) {
 
 function segmentRow(s, i, n, number) {
   const level = confidenceLevel(s.confidence);
-  const joined = inSong(plan, i); // talk exported inside a song's track
+  const joined = inSong(plan, i); // talk or applause exported inside a song's track
   const title = el("input", { value: s.title, "aria-label": `title of track ${i + 1}` });
   title.addEventListener("change", () => {
     if (commit(setTitle(plan, i, title.value), { list: false })) updateRow(i);
@@ -470,6 +471,7 @@ function segmentRow(s, i, n, number) {
     { class: "kind", "aria-label": `kind of track ${i + 1}` },
     el("option", { value: "song", selected: s.kind === "song" }, "song"),
     el("option", { value: "banter", selected: s.kind === "banter" }, "banter"),
+    el("option", { value: "applause", selected: s.kind === "applause" }, "applause"),
   );
   // a kind change renumbers the "Track NN" songs after it: rebuild the list
   kind.addEventListener("change", () => commit(setKind(plan, i, kind.value)));
@@ -571,9 +573,22 @@ function renderTalk() {
   }
 }
 
+// "Applause in songs" / "Applause as own tracks": as talk.
+function renderApplause() {
+  const mode = plan.applause ?? "in_songs";
+  const any = plan.segments.some((s) => s.kind === "applause");
+  for (const [id, value] of [["applause-in-songs", "in_songs"], ["applause-separate", "separate"]]) {
+    const button = $(id);
+    button.setAttribute("aria-pressed", String(mode === value));
+    button.disabled = !any;
+    button.onclick = () => commit(setApplause(plan, value));
+  }
+}
+
 function renderList() {
   renderBulk();
   renderTalk();
+  renderApplause();
   const n = plan.segments.length;
   const numbers = trackNumbers(plan);
   const items = [];
@@ -703,4 +718,7 @@ refresh()
   })
   .catch((e) => say(`Could not load the job: ${e.message}`, true))
   // drawn (pictures still on their way): the job list shows this page now, not at "load"
-  .finally(() => window.frameElement?.dispatchEvent(new CustomEvent("page-ready")));
+  .finally(() => {
+    window.livesplitterTrace?.(`job drawn (${plan?.segments.length ?? 0} tracks)`);
+    window.frameElement?.dispatchEvent(new CustomEvent("page-ready"));
+  });

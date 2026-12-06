@@ -31,7 +31,7 @@ Create the package skeleton, the shared data models every other task depends on,
      - `mbid: str | None`
    - `Priors` — fields:
      - `artist`, `date`, `venue`, `city`
-     - `venue_intro`: `VenueIntro` = one of `"Live at"`, `"Live from"`, `"Live in"`, `"Live on"`, or None. It records how the source introduced the place. The album tag keeps it; the folder name and the setlist.fm search don't.
+     - `venue_intro`: `VenueIntro` = a short text (1–40 characters, trimmed), or None: one of the sources' phrases `VENUE_INTROS` (`"Live at"`, `"Live from"`, `"Live in"`, `"Live on"`) or the user's own ("Recorded at"). It records how the source introduced the place. The album tag keeps it; the folder name and the setlist.fm search don't.
      - `entries: list[SetlistEntry]`
      - `source: Literal["chapters","description","comments","setlistfm","none"]`
      - `complete_timestamps: bool`
@@ -46,7 +46,7 @@ Create the package skeleton, the shared data models every other task depends on,
    - `Segment` — fields:
      - `index`
      - `start_s`, `end_s`
-     - `kind: Literal["song","banter"]`
+     - `kind: SegmentKind` = `"song"`, `"banter"` (stage talk: intro, between songs, outro) or `"applause"` (after a song, or before the first; task 08)
      - `title`
      - `confidence`
      - `reasons: list[str]` (default empty; e.g. `"unlabeled"`, added in task 08)
@@ -58,6 +58,7 @@ Create the package skeleton, the shared data models every other task depends on,
      - `priors: Priors`
      - `cover: CoverChoice | None` — the album art chosen in review: `"thumbnail"` (squared), `"thumbnail_wide"` (its own 16:9 shape), `"album"` (MusicBrainz / Cover Art Archive), `"file"` (uploaded) or `"none"`; None means the thumbnail if there is one (tasks 09, 11)
      - `talk: TalkMode` — `"separate"` (default: intro, banter and outro segments are tracks of their own) or `"in_songs"` (export makes each part of the song before it; an intro, of the song after it). The segments stay in the plan either way (tasks 09, 11)
+     - `applause: ApplauseMode` — `"in_songs"` (default, as before applause was told apart: each applause segment is part of the song it follows; before the first song, of that song) or `"separate"` (tracks of their own). The segments stay in the plan either way (tasks 09, 11)
 3. `livesplitter/config.py`, a pydantic-settings `Settings` with env prefix `CS_`:
    - **Paths:** `input_dir`, `output_dir`, `config_dir`, `work_dir`, plus `output_root` (the folder the UI's output picker browses; defaults to `output_dir`)
    - **Timing:**

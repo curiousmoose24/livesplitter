@@ -7,6 +7,7 @@ import { test } from "node:test";
 import {
   inSong,
   setTalk,
+  setApplause,
   trackGroups,
   setCover,
   banterGroups,
@@ -158,6 +159,7 @@ test("naming an unlabeled song drops the chip; kind and album fields", () => {
   p = setAlbum(p, { venue_intro: "Live at" });
   assert.equal(p.priors.venue_intro, "Live at");
   assert.equal(setAlbum(p, { venue_intro: "" }).priors.venue_intro, null);
+  assert.equal(setAlbum(p, { venue_intro: "Recorded at" }).priors.venue_intro, "Recorded at"); // typed
   assert.deepEqual(setlistTitles(p), ["Opener", "Banter", "Middle", "Closer"]);
 });
 
@@ -267,21 +269,24 @@ test("the cover choice is an edit of its own", () => {
 // The same cases as export/layout.py's track_groups (tests/export/test_export.py).
 const TALK_CASES = JSON.parse(readFileSync(new URL("../talk_cases.json", import.meta.url)));
 
-function talkPlan(codes, talk) {
+const KIND_CODES = { s: "song", b: "banter", a: "applause" };
+
+function talkPlan(codes, talk, applause = "in_songs") {
   return {
-    job_id: "j", talk, boundaries: [], priors: {},
+    job_id: "j", talk, applause, boundaries: [], priors: {},
     segments: codes.map((c, i) => ({
       index: i, start_s: 10 * i, end_s: 10 * (i + 1), title: `T${i}`, confidence: 1, reasons: [],
-      kind: c[0] === "s" ? "song" : "banter", skip: c.endsWith("-"),
+      kind: KIND_CODES[c[0]], skip: c.endsWith("-"),
     })),
   }; // prettier-ignore
 }
 
 for (const c of TALK_CASES) {
   test(`track groups: ${c.name}`, () => {
-    assert.deepEqual(trackGroups(talkPlan(c.segs, "in_songs")), c.in_songs);
+    if (c.groups) assert.deepEqual(trackGroups(talkPlan(c.segs, c.talk, c.applause)), c.groups);
+    else assert.deepEqual(trackGroups(talkPlan(c.segs, "in_songs")), c.in_songs);
     const separate = c.segs.flatMap((code, i) => (code.endsWith("-") ? [] : [[i]]));
-    assert.deepEqual(trackGroups(talkPlan(c.segs, "separate")), separate);
+    assert.deepEqual(trackGroups(talkPlan(c.segs, "separate", "separate")), separate);
   });
 }
 
@@ -295,4 +300,19 @@ test("talk in songs: shared numbers, and the switch is an edit of its own", () =
   assert.equal(p.talk, "separate"); // not mutated
   assert.deepEqual(trackNumbers(setDeleted(q, 2, true)), [1, 1, null, 2, 2]);
   assert.throws(() => setTalk(p, "sometimes"), RangeError);
+});
+
+test("applause: its own kind, merged as talk is, in songs unless set apart", () => {
+  const p = talkPlan(["s", "a", "b", "s"], "separate");
+  assert.equal(setApplause(p, "in_songs"), p); // the default already: no edit
+  const q = setApplause(p, "separate");
+  assert.equal(q.applause, "separate");
+  assert.deepEqual(trackNumbers(p), [1, 1, 2, 3]); // in its song
+  assert.deepEqual(trackNumbers(q), [1, 2, 3, 4]);
+  assert.ok(inSong(p, 1) && !inSong(q, 1));
+  assert.throws(() => setApplause(p, "loud"), RangeError);
+  assert.equal(setKind(p, 3, "applause").segments[3].kind, "applause");
+  // a merge with a song is that song; applause with talk is talk
+  assert.equal(mergeWithNext(p, 0).segments[0].kind, "song");
+  assert.equal(mergeWithNext(p, 1).segments[1].kind, "banter");
 });

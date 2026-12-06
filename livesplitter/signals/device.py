@@ -37,8 +37,19 @@ def runs_on(archs: list[str], capability: tuple[int, int]) -> bool:
     return False
 
 
+def has_torch() -> bool:
+    """Whether PyTorch is installed: not in the "lite" image (EfficientAT on ONNX Runtime)."""
+    try:
+        import torch  # noqa: F401
+    except ImportError:
+        return False
+    return True
+
+
 def build_archs() -> list[str]:
     """The architectures this torch was compiled for (no GPU needed)."""
+    if not has_torch():
+        return []
     import torch
 
     try:
@@ -49,7 +60,10 @@ def build_archs() -> list[str]:
 
 
 def cuda_problem() -> str | None:
-    """Why CUDA can't be used, or None if it can."""
+    """Why CUDA can't be used, or None if it can. Without PyTorch (the lite image, whose
+    only GPU user is Whisper): CTranslate2's answer."""
+    if not has_torch():
+        return whisper_problem()
     import torch
 
     if not torch.cuda.is_available():
@@ -80,11 +94,11 @@ def _pick(preference: Device, problem: str | None) -> str:
 
 
 def device_name(device: str) -> str:
-    if device == "cuda":
+    if device == "cuda" and has_torch():
         import torch
 
         return torch.cuda.get_device_name()
-    return "cpu"
+    return "cuda" if device == "cuda" else "cpu"
 
 
 def whisper_problem() -> str | None:
@@ -109,27 +123,34 @@ def _whisper_cuda() -> tuple[str | None, list[str]]:
 
 def report(preference: Device) -> dict[str, Any]:
     """Everything worth logging about the compute setup (``cs check``, ``cs serve``)."""
-    import torch
-
     problem = cuda_problem()
     device = _pick(preference, problem)
     out: dict[str, Any] = {
         "device": device,
         "device_name": device_name(device),
-        "torch": torch.__version__,
-        "torch_cuda": torch.version.cuda,
-        "torch_archs": build_archs(),
         "cuda_problem": problem,
     }
+    if not has_torch():  # the lite image: EfficientAT on ONNX Runtime, Whisper on CTranslate2
+        out["torch"] = None
+        out.update(_ctranslate2_report())
+        return out
+    import torch
+
+    out.update(torch=torch.__version__, torch_cuda=torch.version.cuda, torch_archs=build_archs())
     if problem != NO_DEVICE:
         major, minor = torch.cuda.get_device_capability()
         out["capability"] = f"sm_{major}{minor}"
+    out.update(_ctranslate2_report())
+    return out
+
+
+def _ctranslate2_report() -> dict[str, Any]:
+    """CTranslate2 (faster-whisper's engine): its version, and whether it can use the GPU."""
     try:
         import ctranslate2
     except ImportError:
-        out["ctranslate2"] = None
-        return out
-    out["ctranslate2"] = ctranslate2.__version__
+        return {"ctranslate2": None}
+    out: dict[str, Any] = {"ctranslate2": ctranslate2.__version__}
     out["whisper_problem"], types = _whisper_cuda()
     if types:
         out["whisper_compute_types"] = types

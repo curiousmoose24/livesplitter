@@ -1,8 +1,10 @@
-# The build only needs pyproject.toml, README.md and livesplitter/.
+# The build only needs pyproject.toml, README.md and livesplitter/ (and the lite image's
+# export script, docker/export_mn10.py).
 *
 !pyproject.toml
 !README.md
 !livesplitter/
 !docker/entrypoint.sh
 !docker/healthcheck.py
+!docker/export_mn10.py
 **/__pycache__

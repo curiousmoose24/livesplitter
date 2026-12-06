@@ -30,14 +30,14 @@
       <div class="album">
         <label>Artist <input id="artist" autocomplete="off"></label>
         <label>Date <input id="date" type="date"></label>
-        <label title="Starts the album name: “Live on KEXP”">Intro
-          <select id="venue_intro">
-            <option value="">none</option>
-            <option>Live at</option>
-            <option>Live from</option>
-            <option>Live in</option>
-            <option>Live on</option>
-          </select>
+        <label title="Starts the album name: “Live on KEXP”. Pick one or type your own; empty: none">Intro
+          <input id="venue_intro" list="venue-intros" autocomplete="off" maxlength="40" placeholder="none">
+          <datalist id="venue-intros">
+            <option value="Live at"></option>
+            <option value="Live from"></option>
+            <option value="Live in"></option>
+            <option value="Live on"></option>
+          </datalist>
         </label>
         <label>Venue <input id="venue" autocomplete="off"></label>
         <label>City <input id="city" autocomplete="off"></label>
@@ -58,6 +58,24 @@
             <button id="delete-outro" type="button" class="danger"></button>
           </div>
         </div>
+        <!-- how talk is exported: one shape, the two choices stacked, the chosen one filled -->
+        <div class="tile-group talk-mode" role="group" aria-label="How talk is exported">
+          <div class="tile-stack talk-stack">
+            <button id="talk-in-songs" type="button" aria-pressed="false"
+                    title="Export each intro, banter and outro as part of a song: the talk after a song at its end, an intro at the start of the first song">Talk in songs</button>
+            <button id="talk-separate" type="button" aria-pressed="true"
+                    title="Export each intro, banter and outro as a track of its own">Talk as own tracks</button>
+          </div>
+        </div>
+        <!-- how applause is exported: as talk is -->
+        <div class="tile-group talk-mode" role="group" aria-label="How applause is exported">
+          <div class="tile-stack talk-stack">
+            <button id="applause-in-songs" type="button" aria-pressed="true"
+                    title="Export each applause as part of the song it follows (before the first song: that song)">Applause in songs</button>
+            <button id="applause-separate" type="button" aria-pressed="false"
+                    title="Export each applause as a track of its own">Applause as own tracks</button>
+          </div>
+        </div>
         <!-- the cover as exported; its menu opens from it (the select is laid over the picture) -->
         <label class="cover-tile">
           <img id="cover-img" class="cover-img" alt="Cover art as exported" hidden>
@@ -72,23 +90,6 @@
           </select>
         </label>
         <input id="cover-file" type="file" accept="image/*" hidden>
-        <button id="export" type="button" class="tile" aria-label="Export"
-                title="Export: write the album to the output folder, the tracks cut and tagged, the cover and a cue sheet. Unsaved edits are saved first.">
-          <svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" stroke-width="1.8"
-               stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><!-- out of the tray -->
-            <path d="M12 15V3M7 8l5-5 5 5"/><path d="M4 14v5a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5"/></svg>
-          <span class="tile-name">Export</span>
-        </button>
-        <button id="save" class="tile primary" type="button" aria-label="Save"
-                title="Save: keep your edits (cuts, titles, album fields, cover) with the job. Nothing is written to the music folder yet.">
-          <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 3h11l3 3v13a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M8 3v5h7V3"/><rect x="7" y="13" width="10" height="6" rx="1"/></svg>
-          <span class="tile-name">Save</span>
-        </button>
-        <button id="choose-output" class="tile" type="button" aria-label="Output folder"
-                title="Output folder: where exported albums go">
-          <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
-          <span class="tile-name">Output folder</span>
-        </button>
         <label class="tile tile-select" title="Format: what export writes (saved: every export from now on)">
           <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg>
           <span class="tile-name">Format</span>
@@ -116,19 +117,27 @@
             <option value="320">320 kbps</option>
           </select>
         </label>
-        <!-- how talk is exported: one shape, the two choices stacked, the chosen one filled -->
-        <div class="tile-group talk-mode" role="group" aria-label="How talk is exported">
-          <div class="tile-stack talk-stack">
-            <button id="talk-in-songs" type="button" aria-pressed="false"
-                    title="Export each intro, banter and outro as part of a song: the talk after a song at its end, an intro at the start of the first song">Talk in songs</button>
-            <button id="talk-separate" type="button" aria-pressed="true"
-                    title="Export each intro, banter and outro as a track of its own">Talk as own tracks</button>
-          </div>
-        </div>
+        <button id="choose-output" class="tile" type="button" aria-label="Output folder"
+                title="Output folder: where exported albums go">
+          <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+          <span class="tile-name">Output folder</span>
+        </button>
         <button id="rerun" class="tile" type="button" aria-label="Re-run with these priors"
                 title="Re-run: analyze again using these album fields and song titles">
           <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 0 0-14.9-4"/><path d="M4 3v4h4"/><path d="M4 13a8 8 0 0 0 14.9 4"/><path d="M20 21v-4h-4"/></svg>
           <span class="tile-name">Re-run</span>
+        </button>
+        <button id="save" class="tile primary" type="button" aria-label="Save"
+                title="Save: keep your edits (cuts, titles, album fields, cover) with the job. Nothing is written to the music folder yet.">
+          <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 3h11l3 3v13a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M8 3v5h7V3"/><rect x="7" y="13" width="10" height="6" rx="1"/></svg>
+          <span class="tile-name">Save</span>
+        </button>
+        <button id="export" type="button" class="tile" aria-label="Export"
+                title="Export: write the album to the output folder, the tracks cut and tagged, the cover and a cue sheet. Unsaved edits are saved first.">
+          <svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" stroke-width="1.8"
+               stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><!-- out of the tray -->
+            <path d="M12 15V3M7 8l5-5 5 5"/><path d="M4 14v5a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5"/></svg>
+          <span class="tile-name">Export</span>
         </button>
         <p class="export-where small muted">Exports to <code id="output-dir">…</code><span id="format-note"></span>
           <span id="dirty" class="dirty"></span></p>

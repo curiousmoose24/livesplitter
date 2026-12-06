@@ -198,6 +198,7 @@ class PreviewTrack(BaseModel):
     end_s: float
     file: str  # its file name in the album folder
     talk: bool  # banter, or a song with talk in it ("Talk in songs")
+    applause: bool = False  # applause, or a song with its applause in it ("Applause in songs")
     mbid: str | None = None  # MusicBrainz recording ID it is tagged with
 
 
@@ -240,6 +241,7 @@ def tracklist_for(plan: SplitPlan, record: JobRecord, settings: Settings) -> Tra
     mbids = mbid_for(merged)
     groups = track_groups(plan)
     talky = [any(plan.segments[i].kind == "banter" for i in g) for g in groups]
+    clappy = [any(plan.segments[i].kind == "applause" for i in g) for g in groups]
     target = album_parent(settings, album.artist) / album.folder
     previous = Path(record.album_dir) if record.album_dir else None
     folder, replaces = destination(target, previous, settings.overwrite)
@@ -252,6 +254,7 @@ def tracklist_for(plan: SplitPlan, record: JobRecord, settings: Settings) -> Tra
             end_s=s.end_s,
             file=track_name(n, s.title, len(kept), ext),
             talk=talky[n - 1],
+            applause=clappy[n - 1],
             mbid=mbids.get(s.index),
         )
         for n, s in enumerate(kept, start=1)

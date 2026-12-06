@@ -56,6 +56,9 @@ export async function createWave(root, { jobId, duration, editor }) {
   duration = duration || data.duration;
 
   const box = el("div", { class: "wave-box" });
+  // the tracks' numbers and titles, in a strip above the waveform, each over its span
+  // (following zoom and scroll; a track begun off to the left keeps its label in view)
+  const labels = el("div", { class: "wave-labels", "aria-hidden": "true" });
   const play = el("button", { type: "button", title: "Play / pause (space)" }, "▶ Play");
   const time = el("span", { class: "time small" });
   const undo = el("button", { type: "button", title: "Undo (Ctrl+Z)", disabled: true }, "↶ Undo");
@@ -79,7 +82,7 @@ export async function createWave(root, { jobId, duration, editor }) {
        follow, " Follow playhead"), // prettier-ignore
     time,
   );
-  root.replaceChildren(box, bar);
+  root.replaceChildren(labels, box, bar);
 
   const style = getComputedStyle(doc.documentElement);
   const regions = RegionsPlugin.create();
@@ -197,6 +200,30 @@ export async function createWave(root, { jobId, duration, editor }) {
     if (h !== ws.options.height) ws.setOptions({ height: h });
   });
   fit.observe(box);
+
+  // The strip's labels follow the waveform's zoom and scroll.
+  let labelled = []; // {start, end, label}, as setRegions was given them
+  const drawLabels = () => {
+    const width = ws.getWrapper().scrollWidth || box.clientWidth;
+    const pps = width / duration;
+    const scroll = ws.getScroll();
+    if (labels.children.length !== labelled.length) {
+      labels.replaceChildren(...labelled.map(() => el("span")));
+    }
+    labelled.forEach((s, i) => {
+      const span = labels.children[i];
+      if (span.textContent !== s.label) span.textContent = s.label;
+      span.title = s.label;
+      // a track begun off to the left keeps its label in view, at the strip's left edge
+      const left = Math.max(s.start * pps - scroll, 0);
+      span.style.left = `${left}px`;
+      const width = s.end * pps - scroll - left;
+      span.style.width = `${Math.max(0, width)}px`;
+      span.hidden = width <= 0; // scrolled away to the left
+    });
+  };
+  for (const ev of ["scroll", "zoom", "redrawcomplete"]) ws.on(ev, drawLabels);
+  new ResizeObserver(drawLabels).observe(labels);
   time.textContent = `${clock(0, 1)} / ${clock(duration)}`;
 
   return {
@@ -220,7 +247,7 @@ export async function createWave(root, { jobId, duration, editor }) {
           regions.addRegion({
             id: String(i), start: s.start, end: s.end, drag: false,
             resizeStart: i > 0, resizeEnd: i < list.length - 1,
-            minLength: s.minLength ?? 1, color: s.color, content: s.label,
+            minLength: s.minLength ?? 1, color: s.color,
           }), // prettier-ignore
         );
         all = regions.getRegions();
@@ -230,13 +257,14 @@ export async function createWave(root, { jobId, duration, editor }) {
         if (r.start !== s.start || r.end !== s.end || r.color !== s.color) {
           r.setOptions({ start: s.start, end: s.end, color: s.color });
         }
-        if ((r.content?.textContent ?? "") !== (s.label ?? "")) r.setContent(s.label);
         const left = r.element?.querySelector('[part~="region-handle-left"]');
         if (left && s.tooltip) left.title = s.tooltip; // hover a cut: why it is there
         if (left) left.style.display = i === 0 ? "none" : "";
         const right = r.element?.querySelector('[part~="region-handle-right"]');
         if (right) right.style.display = i === list.length - 1 ? "none" : "";
       });
+      labelled = list.map((s) => ({ start: s.start, end: s.end, label: s.label ?? "" }));
+      drawLabels();
     },
     destroy() {
       doc.defaultView?.removeEventListener("themechange", restyle);

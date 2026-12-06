@@ -1,5 +1,9 @@
 """Sound-event signals: applause / speech / music probabilities and the gap score (task 05).
 
+The tagger is ``settings.events_model``: PANNs CNN14 on PyTorch (the image's default), or
+EfficientAT mn10 on ONNX Runtime (``efficientat``; the "lite" image, without PyTorch).
+Both give AudioSet's classes at 100 log-mel frames per second, so the windows are the same.
+
 CNN14 tags ~1 s windows of the analysis audio. The log-mel spectrogram is computed once
 for the whole file (streamed from ffmpeg in chunks) and windows are sliced from it, so
 overlapping windows don't redo the STFT and the raw audio is never held in memory.
@@ -13,24 +17,31 @@ import math
 import time
 from collections.abc import Iterable
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import numpy as np
-import torch
 from scipy.ndimage import median_filter
 
 from livesplitter import progress
 from livesplitter.config import FRAME_HOP_S, Settings
 from livesplitter.models import AudioAssets, SignalSet, frame_count
-from livesplitter.signals import panns
+from livesplitter.signals import audioset, efficientat
 from livesplitter.signals.audio import pcm_chunks
 from livesplitter.signals.cache import signal_cache_key
 from livesplitter.signals.device import device_name, resolve_device
+
+if TYPE_CHECKING:  # the CNN14 path only: the lite image has no PyTorch
+    import torch
+
+    from livesplitter.signals import panns
 
 log = logging.getLogger(__name__)
 
 CACHE_FILE = "signals_events.npz"
 CACHE_VERSION = 1
-MEL_FPS = panns.SAMPLE_RATE // panns.HOP  # 100 log-mel frames per second
+MEL_FPS = (
+    100  # log-mel frames per second: CNN14 (16 kHz, hop 160) and EfficientAT (32 kHz, hop 320)
+)
 GAP_MEDIAN_S = 1.5
 SPEECH_WEIGHT = 0.5
 GPU_HOP_S = FRAME_HOP_S  # one window per grid frame
@@ -40,8 +51,10 @@ CPU_HOP_S = 0.5  # ~5x fewer windows; interpolated onto the grid
 def sound_event_signals(assets: AudioAssets, settings: Settings) -> SignalSet:
     """``applause``, ``speech``, ``music`` and ``gap_score`` on the shared 0.1 s grid."""
     n_frames = frame_count(assets.duration_s)
-    device = resolve_device(settings.device)
-    hop_s = settings.events_hop_s or (GPU_HOP_S if device == "cuda" else CPU_HOP_S)
+    lite = settings.events_model == efficientat.MODEL_NAME
+    device = "cpu" if lite else resolve_device(settings.device)  # EfficientAT: on the CPU
+    default_hop = efficientat.HOP_S if lite else GPU_HOP_S if device == "cuda" else CPU_HOP_S
+    hop_s = settings.events_hop_s or default_hop
     cache = assets.analysis_wav.parent / CACHE_FILE
     key = signal_cache_key(
         assets.analysis_wav,
@@ -51,16 +64,26 @@ def sound_event_signals(assets: AudioAssets, settings: Settings) -> SignalSet:
         window_s=settings.events_window_s,
         hop_s=hop_s,
         # everything else that shapes the output, so changing a constant invalidates caches
-        applause=sorted(panns.APPLAUSE_CLASSES.values()),
-        music=sorted(panns.MUSIC_CLASSES.values()),
+        applause=sorted(audioset.APPLAUSE_CLASSES.values()),
+        music=sorted(audioset.MUSIC_CLASSES.values()),
         speech_weight=SPEECH_WEIGHT,
         gap_median_s=GAP_MEDIAN_S,
+        **({"calibration": efficientat.CALIBRATION_VERSION} if lite else {}),
     )
     cached = SignalSet.load_cached(cache, key)
     if cached is not None and cached.n_frames == n_frames:
         progress.step("Using the applause/speech/music tags from an earlier run")
         log.info("sound events from cache", extra={"path": str(cache)})
         return cached
+
+    if lite:
+        signals = _efficientat_signals(assets, settings, hop_s, n_frames)
+        signals.save(cache, cache_key=key)
+        return signals
+
+    import torch
+
+    from livesplitter.signals import panns
 
     t0 = time.perf_counter()
     progress.step(f"Loading the sound-event model (PANNs CNN14) on {device}")
@@ -106,9 +129,58 @@ def sound_event_signals(assets: AudioAssets, settings: Settings) -> SignalSet:
     return signals
 
 
+def _efficientat_signals(
+    assets: AudioAssets, settings: Settings, hop_s: float, n_frames: int
+) -> SignalSet:
+    """EfficientAT mn10 on ONNX Runtime, from the source decoded at 32 kHz (the analysis
+    WAV stops at 11 kHz, below much of applause; the source is on hand, cut from later)."""
+    t0 = time.perf_counter()
+    path = efficientat.model_path(settings.config_dir / "models")
+    progress.step("Loading the sound-event model (EfficientAT mn10, ONNX) on cpu")
+    sess = efficientat.session(path)
+    src = assets.source_audio if assets.source_audio.is_file() else assets.analysis_wav
+    progress.step("Computing the spectrogram for the sound-event model")
+    chunks = progress.counted(
+        pcm_chunks(src, efficientat.SAMPLE_RATE), round(assets.duration_s, 1), "s",
+        size=len, scale=1 / efficientat.SAMPLE_RATE,
+    )  # fmt: skip
+    mel = efficientat.log_mel(chunks)
+    t_mel = time.perf_counter() - t0
+    n_windows = math.ceil(round(assets.duration_s / hop_s, 6))
+    centers, width = window_starts(n_windows, settings.events_window_s, hop_s)
+    starts = np.round(centers * MEL_FPS).astype(np.int64)
+    progress.step(
+        f"Tagging applause, speech and music in {settings.events_window_s:g} s windows (cpu)"
+    )
+    probs = efficientat.tag(
+        sess, mel, starts, width, settings.events_batch_size,
+        lambda done, total: progress.advance(done, total, "windows"),
+    )  # fmt: skip
+    raw = {
+        "applause": probs[:, list(audioset.APPLAUSE_CLASSES.values())].max(axis=1),
+        "speech": probs[:, audioset.SPEECH],
+        "music": probs[:, list(audioset.MUSIC_CLASSES.values())].max(axis=1),
+    }
+    # on CNN14's scale, which the cut rules' thresholds were tuned on
+    signals = combine(
+        centers, {k: efficientat.calibrate(k, v, hop_s) for k, v in raw.items()}, n_frames
+    )
+    elapsed = time.perf_counter() - t0
+    log.info(
+        "sound events computed",
+        extra={"model": efficientat.MODEL_NAME, "device": "cpu", "source": str(src),
+               "audio_s": round(assets.duration_s, 1), "windows": len(centers), "hop_s": hop_s,
+               "mel_s": round(t_mel, 2), "elapsed_s": round(elapsed, 2),
+               "realtime_x": round(assets.duration_s / elapsed, 1) if elapsed else None},
+    )  # fmt: skip
+    return signals
+
+
 @functools.lru_cache(maxsize=2)
 def _load(models_dir: Path, device: str) -> panns.Cnn14:
     """Kept in memory across jobs (the service runs one job after another)."""
+    from livesplitter.signals import panns
+
     return panns.load_model(panns.ensure_weights(models_dir), device)
 
 
@@ -118,6 +190,10 @@ def log_mel(chunks: Iterable[np.ndarray], device: str) -> torch.Tensor:
     Equivalent to one centered STFT over the whole signal (zero-padded at the ends),
     whatever the chunk sizes.
     """
+    import torch
+
+    from livesplitter.signals import panns
+
     frontend = panns.LogMel().to(device)
     half = panns.N_FFT // 2
     carry = torch.zeros(half)
@@ -161,6 +237,10 @@ def tag_windows(
     device: str,
 ) -> tuple[np.ndarray, dict[str, np.ndarray]]:
     """Class probabilities per window: ``applause``, ``speech``, ``music`` (n_windows,)."""
+    import torch
+
+    from livesplitter.signals import panns
+
     centers, width = window_starts(n_windows, window_s, hop_s)
     half = width // 2
     starts = torch.from_numpy(np.round(centers * MEL_FPS).astype(np.int64))
@@ -172,8 +252,8 @@ def tag_windows(
             torch.full((tail, panns.MEL_BINS), panns.SILENCE_DB),
         ]
     )
-    applause_ix = list(panns.APPLAUSE_CLASSES.values())
-    music_ix = list(panns.MUSIC_CLASSES.values())
+    applause_ix = list(audioset.APPLAUSE_CLASSES.values())
+    music_ix = list(audioset.MUSIC_CLASSES.values())
     offsets = torch.arange(width)
     applause, speech, music = [], [], []
     b = 0
@@ -192,7 +272,7 @@ def tag_windows(
                 log.warning("GPU out of memory, smaller batches", extra={"batch_size": batch_size})
                 continue
             applause.append(probs[:, applause_ix].amax(dim=1).cpu())
-            speech.append(probs[:, panns.SPEECH].cpu())
+            speech.append(probs[:, audioset.SPEECH].cpu())
             music.append(probs[:, music_ix].amax(dim=1).cpu())
             b += len(idx)
             progress.advance(b, n_windows, "windows")

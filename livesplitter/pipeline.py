@@ -20,6 +20,7 @@ from livesplitter.log import stage_timer
 from livesplitter.models import AudioAssets, Job, Priors, SignalSet, SplitPlan
 from livesplitter.priors.online import build_priors
 from livesplitter.signals import banter as banter_stage
+from livesplitter.signals import efficientat
 from livesplitter.signals import events as events_stage
 from livesplitter.signals.banter import banter_signals
 from livesplitter.signals.events import sound_event_signals
@@ -71,12 +72,14 @@ def analyze(
 def release_models() -> bool:
     """Unload the models kept between jobs (sound events, Whisper) and give the GPU memory
     they held back. The next job loads them again (a few seconds). False: none loaded."""
-    caches = (events_stage._load, banter_stage._model)
+    caches = (events_stage._load, efficientat.session, banter_stage._model)
     if not any(c.cache_info().currsize for c in caches):
         return False
-    import torch
-
-    cuda = torch.cuda.is_available()
+    try:
+        import torch
+    except ImportError:  # the lite image: CTranslate2 frees Whisper's memory with its object
+        torch = None
+    cuda = torch is not None and torch.cuda.is_available()
     before = torch.cuda.memory_reserved() if cuda else 0
     for c in caches:
         c.cache_clear()

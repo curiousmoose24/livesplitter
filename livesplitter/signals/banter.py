@@ -23,6 +23,7 @@ redoes the cheap matching.
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import json
 import logging
@@ -252,7 +253,9 @@ def _whisper_device(settings: Settings) -> tuple[str, str]:
 @functools.lru_cache(maxsize=1)
 def _model(name: str, device: str, compute_type: str, root: Path) -> Any:
     """Kept in memory across jobs, like the sound-event tagger."""
-    import torch  # noqa: F401  # loads the cuBLAS/cuDNN that CTranslate2 needs (pip wheels)
+    # torch's wheels bring the cuBLAS/cuDNN CTranslate2 needs (the lite image: its own)
+    with contextlib.suppress(ImportError):
+        import torch  # noqa: F401
     from faster_whisper import WhisperModel
 
     root.mkdir(parents=True, exist_ok=True)

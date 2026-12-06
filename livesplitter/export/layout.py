@@ -11,7 +11,6 @@ from pathlib import Path
 from livesplitter.models import Priors, Segment, SplitPlan
 
 UNKNOWN_ARTIST = "Unknown Artist"
-UNKNOWN_DATE = "Unknown Date"
 MAX_NAME_BYTES = 200  # ext4/btrfs allow 255 bytes per name; leave room for " (2)" and ".flac"
 
 _UNSAFE = re.compile(r'[\x00-\x1f\x7f/\\:*?"<>|]')
@@ -31,7 +30,7 @@ def safe_name(name: str, fallback: str = "Untitled") -> str:
 class Album:
     artist: str
     title: str  # "Live at Venue", or the venue alone: the date is in its own tag
-    folder: str  # "YYYY-MM-DD - Venue"
+    folder: str  # "YYYY-MM-DD - Venue", or what of it is known
     date: str | None  # ISO date for the tag
 
     @classmethod
@@ -41,10 +40,9 @@ class Album:
         if place and priors.venue_intro:
             place = f"{priors.venue_intro} {place}"  # "Live on KEXP", "Live in Moscow"
         title = place or fallback_title or "Live"
-        folder = f"{date or UNKNOWN_DATE} - {priors.venue}" if priors.venue else date
-        if folder is None:
-            folder = safe_name(fallback_title, UNKNOWN_DATE) if fallback_title else UNKNOWN_DATE
-        return cls(priors.artist or UNKNOWN_ARTIST, title, safe_name(folder), date)
+        # no date: the venue alone; neither: the source's title, then the album's
+        folder = " - ".join(x for x in (date, priors.venue) if x) or fallback_title or title
+        return cls(priors.artist or UNKNOWN_ARTIST, title, safe_name(folder, title), date)
 
 
 def track_width(total: int) -> int:
@@ -109,28 +107,42 @@ def cue_sheet(plan: SplitPlan, album: Album, source_name: str, genre: str) -> st
     return "\n".join(lines) + "\n"
 
 
+def joins_song(plan: SplitPlan, kind: str) -> bool:
+    """Whether a segment of this kind goes into a song's track: talk (``plan.talk``) and
+    applause (``plan.applause``) "in_songs"; a song is its own track's."""
+    return (kind == "banter" and plan.talk == "in_songs") or (
+        kind == "applause" and plan.applause == "in_songs"
+    )
+
+
 def track_groups(plan: SplitPlan) -> list[list[int]]:
     """The segment indexes each exported track is made of, in order (deleted ones: none).
 
-    ``talk == "separate"``: one track per kept segment. ``"in_songs"``: in each run of
-    kept segments that follow one another (a deleted one breaks the run: a track is one
-    stretch of audio), each song takes the talk after it, and the first song the talk
-    before it too. A run without a song keeps its talk as tracks of its own.
-    ``ui/static/plan.js`` (``trackGroups``) mirrors this.
+    Talk and applause set to "in_songs" (``joins_song``) go into a song's track: in each run
+    of kept segments that follow one another (a deleted one breaks the run: a track is one
+    stretch of audio), each song takes those after it, and the first song those before it
+    too. Anything else (a song; talk or applause as tracks of their own) is a track by
+    itself and breaks the run as a deletion does. A run without a song keeps its talk and
+    applause as tracks of their own. ``ui/static/plan.js`` (``trackGroups``) mirrors this.
     """
     segs = plan.segments
     runs: list[list[int]] = []
+    current: list[int] | None = None  # the run being built: consecutive, kept, joinable
     for i, s in enumerate(segs):
         if s.skip:
-            continue
-        if runs and runs[-1][-1] == i - 1:
-            runs[-1].append(i)
+            current = None
+        elif s.kind != "song" and not joins_song(plan, s.kind):
+            runs.append([i])  # a track of its own: nothing joins across it
+            current = None
+        elif current is not None and current[-1] == i - 1:
+            current.append(i)
         else:
-            runs.append([i])
+            current = [i]
+            runs.append(current)
     groups: list[list[int]] = []
     for run in runs:
         songs = [i for i in run if segs[i].kind == "song"]
-        if plan.talk != "in_songs" or not songs:
+        if not songs:
             groups.extend([i] for i in run)
             continue
         starts = [run[0], *songs[1:]]  # the first song's track starts at the run's start
@@ -140,9 +152,10 @@ def track_groups(plan: SplitPlan) -> list[list[int]]:
 
 
 def as_exported(plan: SplitPlan) -> SplitPlan:
-    """The plan with each track one segment (``track_groups``): talk in songs merged into
-    them, deleted segments kept as they are. What the cutting, tags and cue sheet use."""
-    if plan.talk != "in_songs":
+    """The plan with each track one segment (``track_groups``): talk and applause in songs
+    merged into them, deleted segments kept as they are. What the cutting, tags and cue
+    sheet use."""
+    if plan.talk != "in_songs" and plan.applause != "in_songs":
         return plan
     segs = plan.segments
     kept = {i: g for g in track_groups(plan) for i in g[:1]}
@@ -159,7 +172,7 @@ def as_exported(plan: SplitPlan) -> SplitPlan:
         else:  # deleted
             out.append(segs[i].model_copy(update={"index": len(out)}))
             i += 1
-    return plan.model_copy(update={"segments": out, "talk": "separate"})
+    return plan.model_copy(update={"segments": out, "talk": "separate", "applause": "separate"})
 
 
 def exported(plan: SplitPlan) -> list[Segment]:

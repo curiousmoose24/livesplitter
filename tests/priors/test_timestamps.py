@@ -215,6 +215,19 @@ def test_chapters_beat_description() -> None:
     assert cand.entries == [(60.0, "Song A"), (400.0, "Song B"), (800.0, "Song C")]
 
 
+def test_youtubes_untitled_first_chapter_is_not_a_song() -> None:
+    """A description whose first timestamp isn't 0:00 makes YouTube start the chapters with
+    "<Untitled Chapter 1>": the talk before the first song, not the first song (the titles
+    were all one song late)."""
+    songs = ["Black Sun", "No Room In Frame", "Your Heart Is An Empty Room", "Passenger Seat"]
+    starts = [7, 313, 563, 840]
+    meta = {"chapters": _chapters((0, "<Untitled Chapter 1>"), *zip(starts, songs, strict=True))}
+    cand = choose_candidate(meta, 1095.0, SETTINGS)
+    assert cand is not None and cand.source == "chapters"
+    assert [t for _, t in cand.entries] == songs
+    assert cand.entries[0][0] == 7.0
+
+
 def test_non_song_chapters_skipped_then_too_few_falls_back() -> None:
     meta = {
         "chapters": _chapters(

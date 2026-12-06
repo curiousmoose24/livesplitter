@@ -409,3 +409,164 @@ def test_a_hint_goes_to_the_song_where_the_music_starts_under_every_policy() -> 
                           gap_policy=policy, banter_separate_min_s=5.0)  # fmt: skip
         songs = [s for s in plan.segments if s.kind == "song"]
         assert [s.title for s in songs] == ["Track 01", "Blue Lights"], policy
+
+
+# --- applause told apart ----------------------------------------------------------------
+
+
+def _clap_signals(
+    duration_s: float, *claps: tuple[float, float], music_off: tuple = ()
+) -> SignalSet:
+    """Music throughout but where it is off; applause in ``claps`` (start, end) spans."""
+    n = _f(duration_s)
+    applause, music = np.zeros(n), np.ones(n)
+    for a, b in claps:
+        applause[_f(a) : _f(b)] = 0.9
+    for a, b in music_off:
+        music[_f(a) : _f(b)] = 0.0
+    return SignalSet(signals={"applause": applause, "music": music})
+
+
+def _songs(*bounds: float) -> tuple[list, list]:
+    segs = [sg.Segment(index=i, start_s=a, end_s=b, title=f"S{i}", confidence=0.9)
+            for i, (a, b) in enumerate(itertools.pairwise(bounds))]  # fmt: skip
+    cuts = [Boundary(time_s=t, confidence=0.8, reasons=["gap"]) for t in bounds[1:-1]]
+    return segs, cuts
+
+
+def test_the_applause_after_a_song_is_its_own_segment() -> None:
+    # the song's last chord rings to 191 under the clapping (188-199); the cut was at 200
+    segs, cuts = _songs(0.0, 200.0, 400.0)
+    signals = _clap_signals(400.0, (188.0, 199.0), music_off=((191.0, 200.0),))
+    out, out_cuts = sg.split_applause(segs, cuts, signals, Settings())
+    got = [(s.kind, s.title, round(s.start_s), round(s.end_s)) for s in out]
+    want = [("song", "S0", 0, 191), ("applause", "Applause", 191, 200), ("song", "S1", 200, 400)]
+    assert got == want
+    assert [round(c.time_s) for c in out_cuts] == [191, 200]  # in order, the old one kept
+    assert out_cuts[0].reasons[0] == "applause 0.88 for 8 s"  # how sure, how long
+    assert [s.index for s in out] == [0, 1, 2]
+
+
+def test_applause_before_the_first_song_and_what_stays_in_the_song() -> None:
+    settings = Settings()
+    # the band walks on to applause (0-12), the music starts at 12
+    segs, cuts = _songs(0.0, 300.0)
+    out, out_cuts = sg.split_applause(
+        segs, cuts, _clap_signals(300.0, (0.0, 12.5), music_off=((0.0, 12.0),)), settings
+    )
+    assert [(s.kind, round(s.start_s), round(s.end_s)) for s in out] == [
+        ("applause", 0, 12),
+        ("song", 12, 300),
+    ]
+    assert out_cuts[0].reasons[-1] == "the music starts after the applause"
+    # a smattering (2 s) is no applause track; nor is a song left too short by it
+    segs, cuts = _songs(0.0, 200.0, 400.0)
+    assert sg.split_applause(segs, cuts, _clap_signals(400.0, (197.0, 199.0)), settings)[0] == segs
+    short = settings.min_song_s
+    segs, cuts = _songs(0.0, short + 5.0, 400.0)
+    claps = _clap_signals(
+        400.0, (short - 10.0, short + 4.0), music_off=((short - 10.0, short + 5.0),)
+    )
+    assert sg.split_applause(segs, cuts, claps, settings)[0] == segs
+    # no applause signal (older analyses): nothing changes
+    assert sg.split_applause(
+        segs, cuts, SignalSet(signals={"music": np.ones(_f(400.0))}), settings
+    ) == (segs, cuts)
+
+
+def test_applause_that_dips_or_is_followed_by_quiet_talk_is_still_found() -> None:
+    """Death Cab for Cutie, Tiny Desk: applause dipping under 0.5 for 2 s, then tuning and
+    a few words much quieter than the song, before the song's cut."""
+    n = _f(300.0)
+    applause, music, level = np.zeros(n), np.ones(n), np.full(n, -18.0)
+    applause[_f(250) : _f(255)] = 0.8
+    applause[_f(255) : _f(257)] = 0.45  # a dip: still the same applause
+    applause[_f(257) : _f(259)] = 0.6
+    music[_f(250) : _f(251)] = 0.0  # the song's last chord is over
+    music[_f(251) : _f(259)] = 0.0
+    level[_f(259) : _f(270)] = -40.0  # tuning, quietly, after it
+    signals = SignalSet(signals={"applause": applause, "music": music, "level_db": level})
+    segs, cuts = _songs(0.0, 270.0, 300.0)  # the song's cut came after the tuning
+    out, _ = sg.split_applause(segs, cuts, signals, Settings())
+    assert [(s.kind, round(s.start_s)) for s in out] == [
+        ("song", 0),
+        ("applause", 250),
+        ("song", 270),
+    ]
+    # the same applause with the song going on loud after it: cheering, not the end
+    loud = SignalSet(signals={"applause": applause, "music": music, "level_db": np.full(n, -18.0)})
+    assert sg.split_applause(segs, cuts, loud, Settings())[0] == segs
+
+
+def test_banter_ends_where_the_music_keeps_going_not_at_a_strum() -> None:
+    hop = HOP
+    music = np.zeros(_f(60.0), dtype=bool)
+    music[_f(10) : _f(11)] = True  # a strum while talking
+    music[_f(14) : _f(15)] = True
+    music[_f(18) :] = True  # the song (within the 20 s look-ahead)
+    assert sg.music_back(music, 0, hop) == pytest.approx(18.0)
+
+
+def test_patchy_applause_starts_where_the_music_stops() -> None:
+    """Death Cab for Cutie, "Soul Meets Body": the music stops at 15:41.5, a few cheers,
+    then clapping with dips of a second or two (to 0.1) for 30 s: all of it applause."""
+    n = _f(300.0)
+    applause, music = np.zeros(n), np.ones(n)
+    music[_f(240) :] = 0.0  # the song's last note
+    applause[_f(240) : _f(243)] = 0.15  # cheers before the clapping takes off
+    applause[_f(243) : _f(275)] = 0.85
+    for dip in (252.0, 260.0, 268.0):
+        applause[_f(dip) : _f(dip + 1.5)] = 0.1
+    segs, cuts = _songs(0.0, 278.0, 300.0)
+    out, _ = sg.split_applause(
+        segs, cuts, SignalSet(signals={"applause": applause, "music": music}), Settings()
+    )
+    assert [(s.kind, round(s.start_s)) for s in out] == [
+        ("song", 0),
+        ("applause", 240),
+        ("song", 278),
+    ]
+
+
+def test_applause_heard_as_music_is_cut_at_the_quiet_before_its_attack() -> None:
+    """Better Oblivion Community Center, Tiny Desk, "Dylan Thomas": the last note dies away
+    to -35 dB at 3:13.7, the room erupts at 3:14.0 (-17 dB), and the tagger hears music
+    until 3:15.0: the cut goes back to the quiet, not where the music fades."""
+    n = _f(300.0)
+    applause, music, level = np.zeros(n), np.ones(n), np.full(n, -20.0)
+    music[_f(195.0) :] = 0.0
+    applause[_f(194.0) : _f(204.0)] = 0.8
+    level[_f(193.0) : _f(194.0)] = -32.0  # the last note dying away
+    level[_f(193.7)] = -36.0  # its quietest
+    level[_f(194.0) : _f(204.0)] = -17.0  # the clapping
+    level[_f(204.0) : _f(208.0)] = -25.0  # dying down (below the cut's level)
+    signals = SignalSet(signals={"applause": applause, "music": music, "level_db": level})
+    segs, cuts = _songs(0.0, 205.0, 300.0)
+    out, _ = sg.split_applause(segs, cuts, signals, Settings())
+    assert out[1].kind == "applause" and out[1].start_s == pytest.approx(193.7)
+    # the cut still quieter than the applause (the attack under way, not over): it stays
+    level[_f(194.0) : _f(196.0)] = -30.0
+    signals = SignalSet(signals={"applause": applause, "music": music, "level_db": level})
+    out, _ = sg.split_applause(segs, cuts, signals, Settings())
+    assert out[1].start_s == pytest.approx(195.0, abs=0.2)  # where the music fades
+
+
+def test_talk_between_songs_is_one_banter_however_long_its_pauses() -> None:
+    """Action Bronson, Tiny Desk, after "Live From The Moon": the band introduced one by
+    one (40 s), a cheer and a drum hit after each name, so pauses of 3-4 s between the
+    sentences; no music from the song's end until the next song."""
+    fx = Fixture(400.0).no_music(100.0, 145.0)
+    words = np.zeros(_f(400.0))
+    for a, b in ((102.0, 106.0), (110.0, 114.0), (118.0, 122.0), (126.0, 130.0),
+                 (134.0, 141.0)):  # fmt: skip
+        words[_f(a) : _f(b)] = 1.0
+        fx.gap[_f(a) : _f(b)] = 0.9
+    signals = SignalSet(signals={**fx.signals.signals, "banter": words})
+    plan = sg.build_plan(JOB, Priors(), signals, [Boundary(time_s=140.0, confidence=0.9,
+                         reasons=["test"])], fx.duration_s,
+                         Settings(gap_policy="separate_if_long"))  # fmt: skip
+    kinds = [(s.kind, round(s.start_s)) for s in plan.segments]
+    assert [k for k, _ in kinds] == ["song", "banter", "song"]
+    assert kinds[1][1] <= 102 and plan.segments[2].start_s >= 141.0
+    # talk in the middle of a song, between its verses (music around it): no gap joins them
+    assert sg.spoken_stretches(words > 0.5, np.ones(_f(400.0), dtype=bool), 5.0, HOP) == []

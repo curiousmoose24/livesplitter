@@ -31,7 +31,7 @@ from dataclasses import dataclass, field
 from typing import Literal
 
 import numpy as np
-from scipy.ndimage import binary_closing, uniform_filter1d
+from scipy.ndimage import binary_closing, label, uniform_filter1d
 from scipy.signal import find_peaks
 
 from livesplitter.config import Settings
@@ -49,6 +49,8 @@ MUSIC_THRESHOLD = 0.5
 MUSIC_SMOOTH_S = 3.0
 MUSIC_SUSTAIN_S = 10.0  # music "starts" where the next 10 s are mostly music
 MUSIC_FRACTION = 0.8
+MUSIC_BACK_FRACTION = 0.65  # music_back: the song is back when this much of the next 10 s is music
+MUSIC_BACK_RUN_S = 3.0  # ... and the music it starts with lasts this long (a strum: ~1 s)
 UNLABELED_FACTOR = 0.5  # confidence multiplier for "Track NN" songs
 BANTER_TITLE_FACTOR = 0.75  # ... for songs titled from banter
 HINT_MISMATCH_FACTOR = 0.6  # ... for a cut before a song announced as another entry
@@ -73,6 +75,32 @@ TAIL_LOOKBACK_S = 60.0
 TAIL_ABOVE_FLOOR_DB = 10.0
 TAIL_GAP_S = 1.0
 QUIET_MARGIN_DB = 3.0
+# Applause told apart (split_applause): where the tagger hears applause (APPLAUSE_PROB,
+# over APPLAUSE_SMOOTH_S; dips under APPLAUSE_BRIDGE_S bridged) for at least APPLAUSE_MIN_S
+# at a song's end (ending within APPLAUSE_END_SLACK_S of the song's cut, which lands in
+# the quiet after it), or at the recording's start before the first song's music. The cut
+# is where the applause has taken over from the music (MUSIC_THRESHOLD).
+APPLAUSE_PROB = 0.5
+APPLAUSE_KEEP_PROB = 0.35  # once applause, it stays applause down to this (it fades unevenly)
+APPLAUSE_SMOOTH_S = 1.0
+APPLAUSE_BRIDGE_S = 1.0
+APPLAUSE_MIN_S = 3.0
+APPLAUSE_END_SLACK_S = 4.0
+# ... or further before it (up to APPLAUSE_QUIET_TAIL_S), when what follows the applause
+# is much quieter than the song (APPLAUSE_QUIET_DB under its median level): tuning, a few
+# words, the room, not more of the song
+APPLAUSE_QUIET_TAIL_S = 15.0
+# Walking back from its end, the applause runs on through dips (and the cheers before the
+# clapping takes off) up to APPLAUSE_DIP_S long, while there is no music: it starts where
+# the song's music stops.
+APPLAUSE_DIP_S = 4.0
+APPLAUSE_QUIET_DB = 10.0
+# The clapping's attack: a cut already as loud as the applause (its median level) with a
+# moment APPLAUSE_QUIET_DB quieter up to APPLAUSE_ATTACK_S before it (the song's last note
+# died away, then the room erupted) is late, the tagger hearing the first claps as music:
+# it moves to that moment's quietest frame.
+APPLAUSE_ATTACK_S = 1.5
+APPLAUSE_TITLE = "Applause"
 BANTER_TITLE = "Banter"
 INTRO_TITLE = "Intro"  # banter before the first song
 OUTRO_TITLE = "Outro"  # ... and after the last one
@@ -104,9 +132,16 @@ def build_plan(
     hop = signals.frame_hop_s
     gaps = gap_mask(signals)
     talk = talk_mask(signals)
+    music = music_mask(signals)
     if gaps is not None:  # an interview is one gap, however its sentences pause
         for lo, hi in long_talk(signals, settings.banter_separate_min_s):
             gaps[lo:hi] = True
+        # so is talk between songs, however long its pauses (introducing the band, a cheer
+        # and a drum hit for each), from its first word to its last while no music plays
+        for lo, hi in spoken_stretches(talk, music, settings.banter_separate_talk_s, hop):
+            gaps[lo:hi] = True
+        if talk is not None:  # talk is between songs, though the tagger hear tuning under it
+            gaps |= talk
     rms = signals["rms_db"].astype(np.float64) if "rms_db" in signals else None
     tail = None
     if "level_db" in signals and "music" in signals:  # (applause: none from older signal sets)
@@ -114,7 +149,6 @@ def build_plan(
         tail = tuple(np.asarray(x, dtype=np.float64)
                      for x in (signals["level_db"], signals["music"], applause))  # fmt: skip
 
-    music = music_mask(signals)
     edges: list[Edge] = []
     for b in sorted(boundaries, key=lambda x: x.time_s):
         if 0.0 < b.time_s < duration_s:
@@ -129,14 +163,9 @@ def build_plan(
     bounds = [0.0, *(e.time_s for e in edges), duration_s]
     hint_for = hint_songs(hints, bounds, kinds, music, hop)
     segments = _segments(edges, kinds, priors, duration_s, hint_for)
-    plan = SplitPlan(
-        job_id=job.id,
-        segments=segments,
-        boundaries=[
-            Boundary(time_s=e.time_s, confidence=e.confidence, reasons=e.reasons) for e in edges
-        ],
-        priors=priors,
-    )
+    cuts = [Boundary(time_s=e.time_s, confidence=e.confidence, reasons=e.reasons) for e in edges]
+    segments, cuts = split_applause(segments, cuts, signals, settings)
+    plan = SplitPlan(job_id=job.id, segments=segments, boundaries=cuts, priors=priors)
     songs = [s for s in segments if s.kind == "song"]
     log.info(
         "plan built",
@@ -144,7 +173,8 @@ def build_plan(
             "policy": settings.gap_policy,
             "n_segments": len(segments),
             "n_songs": len(songs),
-            "n_banter": len(segments) - len(songs),
+            "n_banter": sum(s.kind == "banter" for s in segments),
+            "n_applause": sum(s.kind == "applause" for s in segments),
             "n_entries": len(priors.entries),
             "n_unlabeled": sum("unlabeled" in s.reasons for s in songs),
             "n_banter_titles": sum("title from banter" in s.reasons for s in songs),
@@ -195,6 +225,22 @@ def long_talk(signals: SignalSet, min_s: float) -> list[tuple[int, int]]:
         for lo, hi in zip(edges[::2], edges[1::2], strict=True)
         if (hi - lo) * hop >= min_s
     ]
+
+
+def spoken_stretches(
+    talk: np.ndarray | None, music: np.ndarray | None, min_s: float, hop: float
+) -> list[tuple[int, int]]:
+    """Frames ``[lo, hi)`` from the first word to the last in each stretch without music
+    that has at least ``min_s`` of talk (``min_s`` 0: none)."""
+    if talk is None or music is None or min_s <= 0:
+        return []
+    edges = np.flatnonzero(np.diff(np.concatenate([[0], (~music).astype(np.int8), [0]])))
+    out = []
+    for lo, hi in zip(edges[::2], edges[1::2], strict=True):
+        words = np.flatnonzero(talk[lo:hi])
+        if len(words) * hop >= min_s:
+            out.append((int(lo + words[0]), int(lo + words[-1] + 1)))
+    return out
 
 
 def bridge(mask: np.ndarray, bridge_s: float, hop: float) -> np.ndarray:
@@ -350,11 +396,24 @@ def place(
 
 
 def music_back(music: np.ndarray | None, i: int, hop: float) -> float | None:
-    """Where the music comes back at or after frame ``i`` (within SPOKEN_LOOKAHEAD_S)."""
+    """Where the music comes back at or after frame ``i`` (within SPOKEN_LOOKAHEAD_S): the
+    first music frame of a stretch that stays music (``MUSIC_BACK_FRACTION`` of the next
+    ``MUSIC_SUSTAIN_S``, its first ``MUSIC_BACK_RUN_S`` unbroken), so tuning or a strum
+    between words isn't the song yet; a song that starts, stops and starts again is (70-85 %
+    of the 10 s; a strum or tuning: 20-40 %)."""
     if music is None or i >= len(music):
         return None
-    ahead = np.flatnonzero(music[i : i + round(SPOKEN_LOOKAHEAD_S / hop)])
-    return float((i + ahead[0]) * hop) if len(ahead) else None
+    w = max(1, round(MUSIC_SUSTAIN_S / hop))
+    on = music.astype(np.float64)
+    csum = np.concatenate([[0.0], np.cumsum(on)])
+    run = round(MUSIC_BACK_RUN_S / hop)
+    for k in np.flatnonzero(music[i : i + round(SPOKEN_LOOKAHEAD_S / hop)]) + i:
+        end = min(len(music), k + w)
+        if (csum[end] - csum[k]) / (end - k) < MUSIC_BACK_FRACTION:
+            continue
+        if music[k : min(len(music), k + run)].all():  # not a strum that the song follows
+            return float(k * hop)
+    return None
 
 
 def first_quiet(
@@ -595,6 +654,150 @@ def hint_songs(
         if best is None or rank >= (best.entry_position is not None, best.named, best.score):
             out[i] = h
     return out
+
+
+def applause_mask(signals: SignalSet) -> np.ndarray | None:
+    """Frames of applause (smoothed, short dips bridged); None without the tagger's."""
+    if "applause" not in signals or signals.n_frames == 0:
+        return None
+    hop = signals.frame_hop_s
+    size = max(1, round(APPLAUSE_SMOOTH_S / hop))
+    smooth = uniform_filter1d(signals["applause"].astype(np.float64), size, mode="nearest")
+    # hysteresis: stretches over APPLAUSE_KEEP_PROB that reach APPLAUSE_PROB somewhere
+    runs, n = label(smooth >= APPLAUSE_KEEP_PROB)
+    loud = np.unique(runs[(smooth >= APPLAUSE_PROB) & (runs > 0)])
+    return bridge(np.isin(runs, loud) if n else runs > 0, APPLAUSE_BRIDGE_S, hop)
+
+
+def split_applause(
+    segments: list[Segment], cuts: list[Boundary], signals: SignalSet, settings: Settings
+) -> tuple[list[Segment], list[Boundary]]:
+    """The applause at each song's end, and before the first song, as segments of its own
+    (``kind="applause"``): the song keeps its music, the applause becomes "Applause". How
+    it is exported (in its song or a track of its own) is the plan's ``applause``. A song
+    left shorter than ``min_song_s`` keeps its applause. ``cuts[i]`` is between segments
+    ``i`` and ``i + 1``; the new cuts go in between."""
+    mask = applause_mask(signals)
+    if mask is None or "music" not in signals:
+        return segments, cuts
+    hop = signals.frame_hop_s
+    n = len(mask)
+    size = max(1, round(APPLAUSE_SMOOTH_S / hop))
+    music = (
+        uniform_filter1d(signals["music"].astype(np.float64), size, mode="nearest")
+        >= MUSIC_THRESHOLD
+    )
+    clap = uniform_filter1d(signals["applause"].astype(np.float64), size, mode="nearest")
+    slack = round(APPLAUSE_END_SLACK_S / hop)
+    far = round(APPLAUSE_QUIET_TAIL_S / hop)
+    dip_max = round(APPLAUSE_DIP_S / hop)
+    level = next(
+        (signals[k].astype(np.float64) for k in ("level_db", "rms_db") if k in signals), None
+    )
+    rms = signals["rms_db"].astype(np.float64) if "rms_db" in signals else level
+    attack = round(APPLAUSE_ATTACK_S / hop)
+
+    def quiet_after(lo: int, a: int, b: int) -> bool:
+        """Whether ``[a, b)`` (after the applause) is much quieter than the song ``[lo, a)``."""
+        if level is None or b <= a:
+            return b <= a
+        song = level[lo:a][music[lo:a]] if music[lo:a].any() else level[lo:a]
+        return float(np.median(level[a:b])) <= float(np.median(song)) - APPLAUSE_QUIET_DB
+
+    def frame(t: float) -> int:
+        return min(max(round(t / hop), 0), n)
+
+    def tail(seg: Segment) -> tuple[float, Boundary] | None:
+        lo, hi = frame(seg.start_s), frame(seg.end_s)
+        hits = np.flatnonzero(mask[max(lo, hi - far) : hi])
+        if not len(hits):
+            return None
+        last = max(lo, hi - far) + int(hits[-1])
+        if hi - (last + 1) > slack and not quiet_after(lo, last + 1, hi):
+            return None  # the song went on after it: cheering during the song
+        # back through the applause and its dips, up to where the music stops
+        first, k, dip, by_music = last, last, 0, False
+        while k > lo:
+            j = k - 1
+            if music[j] and not mask[j]:
+                by_music = True  # the song's last notes
+                break
+            if mask[j]:
+                dip, first = 0, j
+            else:
+                dip += 1
+                if dip > dip_max:
+                    break
+            k = j
+        # from the song's end (through the cheers before the clapping), or from the first
+        # clap; either way only where the music has stopped (its last chord under the clapping)
+        start = k if by_music else first
+        quiet = np.flatnonzero(~music[start : last + 1])
+        onset = start + (int(quiet[0]) if len(quiet) else 0)
+        a = max(lo, onset - attack)
+        if level is not None and rms is not None and a < onset < n:
+            cut = level[onset]
+            if cut >= np.median(level[onset : last + 1]) and (
+                cut - level[a:onset].min() >= APPLAUSE_QUIET_DB
+            ):
+                onset = a + int(np.argmin(rms[a:onset]))
+        clap_s = (last + 1 - onset) * hop
+        t = onset * hop
+        if clap_s < APPLAUSE_MIN_S or t - seg.start_s < settings.min_song_s:
+            return None
+        loud = float(np.mean(clap[onset : last + 1]))
+        why = [f"applause {loud:.2f} for {clap_s:.0f} s", "the song's applause starts"]
+        return t, Boundary(time_s=round(t, 2), confidence=round(min(1.0, loud), 3), reasons=why)
+
+    def head(seg: Segment) -> tuple[float, Boundary] | None:
+        lo, hi = frame(seg.start_s), frame(seg.end_s)
+        hits = np.flatnonzero(mask[lo : min(hi, lo + slack)])
+        if not len(hits):
+            return None
+        end = lo + int(hits[0])
+        while end < hi and mask[end]:
+            end += 1
+        played = np.flatnonzero(music[lo:end])  # the music starts: the song does
+        last = lo + int(played[0]) if len(played) else end
+        t = last * hop
+        clap_s = t - seg.start_s
+        if clap_s < APPLAUSE_MIN_S or seg.end_s - t < settings.min_song_s:
+            return None
+        level = float(np.mean(clap[lo:last]))
+        why = [f"applause {level:.2f} for {clap_s:.0f} s", "the music starts after the applause"]
+        return t, Boundary(time_s=round(t, 2), confidence=round(min(1.0, level), 3), reasons=why)
+
+    out: list[Segment] = []
+    out_cuts: list[Boundary] = []
+    for i, seg in enumerate(segments):
+        if i > 0:
+            out_cuts.append(cuts[i - 1])
+        pieces = [seg]
+        if seg.kind == "song":
+            if i == 0 and (h := head(seg)) is not None:
+                t, cut = h
+                conf = min(seg.confidence, cut.confidence)
+                clapping = {"kind": "applause", "title": APPLAUSE_TITLE, "reasons": []}
+                pieces = [
+                    seg.model_copy(update={"end_s": t, "confidence": conf, **clapping}),
+                    seg.model_copy(update={"start_s": t, "confidence": conf}),
+                ]
+                out_cuts.append(cut)
+            if (tl := tail(pieces[-1])) is not None:
+                t, cut = tl
+                song = pieces[-1]
+                conf = min(song.confidence, cut.confidence)
+                clapping = {"kind": "applause", "title": APPLAUSE_TITLE, "reasons": []}
+                pieces[-1:] = [
+                    song.model_copy(update={"end_s": t, "confidence": conf}),
+                    song.model_copy(update={"start_s": t, "confidence": conf, **clapping}),
+                ]
+                out_cuts.append(cut)
+        out.extend(pieces)
+    if len(out) == len(segments):
+        return segments, cuts
+    out = [s.model_copy(update={"index": k}) for k, s in enumerate(out)]
+    return out, out_cuts
 
 
 def _segments(

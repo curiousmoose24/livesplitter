@@ -317,8 +317,10 @@ table.jobs tr.clickable:hover { background: var(--chip); }
 table.jobs td.link { white-space: nowrap; }
 button.copy { min-width: 28px; min-height: 26px; padding: 2px 6px; }
 table.jobs td.status { white-space: nowrap; }
-button.trash { min-width: 28px; min-height: 26px; padding: 2px 6px; margin-left: 6px;
+button.trash { min-width: 28px; min-height: 26px; padding: 2px 6px;
                background: transparent; border-color: transparent; color: var(--muted); vertical-align: middle; }
+table.jobs .trash-col { width: 1%; text-align: right; white-space: nowrap; } /* as narrow as the button */
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 button.trash:hover:not(:disabled) { color: var(--low); border-color: var(--low); background: var(--low-bg); }
 button.trash:disabled { opacity: 0.35; cursor: default; }
 table.jobs tr.removing { opacity: 0; transition: opacity 0.2s; }
@@ -421,20 +423,6 @@ html.embed .cover-none { border-radius: 12px; }
   cursor: pointer;
 }
 .drop-pick:focus-visible { outline: none; } /* the box shows it */
-.sources { margin: 6px 0 4px; font-size: 0.85rem; }
-.sources summary { cursor: pointer; color: var(--muted); }
-.sources input { width: 100%; max-width: 320px; margin: 8px 0 4px; }
-.sources-list {
-  columns: 14em;
-  column-gap: 16px;
-  max-height: 320px;
-  overflow-y: auto;
-  margin: 4px 0 0;
-  padding: 0;
-  list-style: none;
-  font-size: 0.85rem;
-}
-.sources-list li { break-inside: avoid; overflow-wrap: anywhere; padding: 1px 0; }
 .link-row { margin-top: 8px; }
 .link-row input { flex: 1 1 240px; }
 .uploads { list-style: none; margin: 8px 0 0; padding: 0; }
@@ -472,23 +460,20 @@ table.jobs tr:has(+ tr.progress-row) td { border-bottom: 0; }
 }
 .album label { display: flex; flex-direction: column; gap: 2px; font-size: 0.85rem; color: var(--muted); }
 .album input, .album select { color: var(--text); }
+#venue_intro { width: 8.5em; } /* as the menu was: a few words */
 
 #wave { margin: 4px 0 8px; touch-action: pan-x; }
-/* The song name over its chunk, cut short to the chunk's width. */
-.wave-box ::part(region-content) {
-  margin-top: 0 !important; /* clipped to its chunk: no need to step down past a neighbour's */
-  display: block;
-  max-width: 100%;
-  box-sizing: border-box;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  font-size: 0.75rem;
-  letter-spacing: 0.01em;
-  color: color-mix(in srgb, var(--text) 72%, transparent); /* quiet: a label, not a heading */
-  text-shadow: 0 0 3px color-mix(in srgb, var(--bg) 70%, transparent); /* readable over the bars */
-  pointer-events: none;
+/* The tracks' numbers and titles, in a strip above the waveform (wave.js), each over its
+   span (following zoom and scroll), cut short to its width. */
+.wave-labels { position: relative; flex: none; height: 1.35em; overflow: hidden; font-size: 0.75rem; }
+.wave-labels span {
+  position: absolute; top: 0; bottom: 0; box-sizing: border-box; padding: 0 4px;
+  overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+  color: color-mix(in srgb, var(--text) 72%, transparent);
+  border-left: 1px solid var(--line); /* where the track starts */
 }
+.wave-labels span:first-child { border-left: 0; }
+.wave-labels span[hidden] { display: none; }
 #wave ::part(region-handle-left), #wave ::part(region-handle-right) {
   width: 8px;
   border-color: var(--text);
@@ -623,24 +608,30 @@ body.app { --line-inset: 14px; }
 }
 .section-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
 .section-head h2 { margin: 0; }
-.jobs-head { justify-content: flex-start; gap: 12px; margin-bottom: 4px; }
+.brand-head { justify-content: flex-start; flex-wrap: wrap; gap: 4px 12px; margin: 0; flex: none; }
 .health { color: var(--low); font-size: 0.82rem; }
 .health[hidden] { display: none; }
 .settings-button { min-width: 32px; height: 32px; padding: 0; font-size: 1.15rem; line-height: 1; } /* just the gear */
-.app-main { /* flush: the panes are parted by a line, not boxed; --split: the jobs' share */
-  --split: 0.75;
+/* Three panes, flush, parted by lines: adding (--drop-w wide), the jobs (--split of the
+   rest) and the side pane. Both lines are handles (list.js setupSplit). */
+.app-main {
+  --drop-w: 240px; --split: 0.75;
+  --jobs-end: calc(var(--drop-w) + var(--split) * (100% - var(--drop-w)));
   position: relative; display: grid;
-  grid-template-columns: minmax(0, calc(var(--split) * 100%)) minmax(0, 1fr);
+  grid-template-columns: var(--drop-w) minmax(0, calc(var(--split) * (100% - var(--drop-w)))) minmax(0, 1fr);
   min-height: 0; background: var(--panel);
 }
-.app-main::after { /* between the panes, clear of the lines above and below */
-  content: ""; position: absolute; left: calc(var(--split) * 100%); top: var(--line-inset);
-  bottom: var(--line-inset); width: 1px; background: var(--line); pointer-events: none;
+.app-main::before, .app-main::after { /* the lines, clear of the lines above and below */
+  content: ""; position: absolute; top: var(--line-inset); bottom: var(--line-inset);
+  width: 1px; background: var(--line); pointer-events: none;
 }
-.pane-grip { /* over the line: drag it sideways */
-  position: absolute; left: calc(var(--split) * 100% - 5px); top: var(--line-inset);
+.app-main::before { left: var(--drop-w); }
+.app-main::after { left: var(--jobs-end); }
+.pane-grip { /* over a line: drag it sideways */
+  position: absolute; left: calc(var(--jobs-end) - 5px); top: var(--line-inset);
   bottom: var(--line-inset); width: 10px; cursor: ew-resize; z-index: 3;
 }
+.drop-grip { left: calc(var(--drop-w) - 5px); }
 .pane-grip::after { /* a handle to see, as the dock's */
   content: ""; position: absolute; top: 50%; left: 3px; width: 4px; height: 48px; margin-top: -24px;
   border-radius: 2px; background: var(--line);
@@ -662,8 +653,13 @@ body.resizing-x iframe { pointer-events: none; } /* the drag isn't lost over a j
   margin-left: 1px; margin-right: var(--line-inset); padding-right: 0; direction: rtl;
 }
 .add-pane > * { direction: ltr; }
-.add-pane .link-row input { flex: 1; min-width: 0; width: auto; }
-.add-pane .drop-pick { justify-content: center; }
+/* the adding pane: the logo, then the box, as tall as the pane (to the waveform) */
+.drop-pane { display: flex; flex-direction: column; gap: 8px; overflow: hidden; }
+.drop-pane .drop { flex: 1; min-height: 0; }
+.drop-pane .drop-pick { flex: 1; justify-content: center; }
+.drop-pane .link-row input { flex: 1; min-width: 0; width: auto; }
+.drop-pane .uploads { margin: 0; max-height: 30%; overflow: auto; }
+.add-pane > .tracklist:first-child { margin-top: 0; padding-top: 0; border-top: 0; } /* the pane's top */
 
 /* the open job's tracklist, under "Add a recording" */
 .tracklist { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--line); }
@@ -723,16 +719,15 @@ body.resizing-x iframe { pointer-events: none; } /* the drag isn't lost over a j
 .dock-grip:hover::after, .dock-grip:focus-visible::after, body.resizing .dock-grip::after { background: var(--accent); }
 body.resizing { cursor: ns-resize; user-select: none; }
 body.resizing iframe { pointer-events: none; } /* the drag isn't lost over a job's page */
-.dock-title { padding: 2px 0; }
 .dock-body, .dock-wave { flex: 1; min-height: 0; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
 /* the dock's and the tracklist's contents fade out and in as a job opens or closes
    (fader in list.js) */
-.dock-title, .dock-body, #tracklist, #outfolder { transition: opacity 0.2s ease; }
+.dock-body, #tracklist, #outfolder { transition: opacity 0.2s ease; }
 .faded { opacity: 0; }
 .dock-wave > .wave-box, .dock-wave > .transport { animation: dock-in 0.3s ease; } /* replacing "Loading" */
 @keyframes dock-in { from { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) {
-  .dock-title, .dock-body, #tracklist, #outfolder { transition: none; }
+  .dock-body, #tracklist, #outfolder { transition: none; }
   .dock-wave > .wave-box, .dock-wave > .transport { animation: none; }
 }
 .dock-body .wave-box { flex: 1; min-height: 48px; }
@@ -756,7 +751,9 @@ html.embed .wave-panel { display: none; }
   body.app { height: auto; overflow: visible; display: block; }
   .app-main { grid-template-columns: minmax(0, 1fr); }
   .pane { overflow: visible; }
-  .app-main::after, .pane-grip { display: none; }
+  .app-main::before, .app-main::after, .pane-grip { display: none; }
+  .drop-pane { overflow: visible; border-bottom: 1px solid var(--line); }
+  .drop-pane .drop-pick { min-height: 96px; }
   .pane { margin: 0 var(--line-inset); padding: 10px 0; direction: ltr; }
   .jobs-pane { border-bottom: 1px solid var(--line); }
   .jobs-pane { overflow-x: auto; } /* the table scrolls sideways in its pane, not the page */

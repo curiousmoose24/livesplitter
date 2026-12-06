@@ -8,7 +8,7 @@ Put this in `livesplitter/priors/timestamps.py`, with one entry point: `priors_f
 
 1. **Chapters**
    - If the source has 3 or more chapters, use them.
-   - Skip non-song chapters, i.e. titles that match patterns like `intro`, `encore break`, `crowd`, `tuning`. Keep this pattern list in config.
+   - Skip non-song chapters, i.e. titles that match patterns like `intro`, `encore break`, `crowd`, `tuning`. Keep this pattern list in config. It includes YouTube's `<Untitled Chapter N>`: when a description's first timestamp isn't 0:00, YouTube names the stretch before it so, and taking it for a song puts every title one song late.
 2. **Description and comments**
    - Parse `mm:ss` or `h:mm:ss` timestamp lines with a regex that tolerates:
      - leading numbering (`1.`, `01 -`)
@@ -37,7 +37,7 @@ Put this in `livesplitter/priors/timestamps.py`, with one entry point: `priors_f
   - Tags or a job override can still supply the artist.
   - The separator counts even when everything after it is noise, as in "Artist - Full Performance".
 - **Sessions:** "Live on X" (`Artist - Full Performance (Live on KEXP)`) names the station or show as the venue. "Live on stage" and "live on tour" don't count.
-- **Intro:** the marker that introduced the place becomes `venue_intro`: "Live at", "Live from", "Live in" or "Live on", capitalized like that. "@" counts as "Live at". It is merged like the other fields, so an overridden venue keeps the title's intro.
+- **Intro:** the marker that introduced the place becomes `venue_intro`: "Live at", "Live from", "Live in" or "Live on" (`VENUE_INTROS`), capitalized like that. (The field itself takes any short text: the user can type their own in review.) "@" counts as "Live at". It is merged like the other fields, so an overridden venue keeps the title's intro.
 - **Description date:** the description dates the show in two cases:
   - a dateline that opens it;
   - a date on the same line within 80 characters after "recorded", "filmed", "taped" or "captured" (`Recorded March 17, 2019.`).

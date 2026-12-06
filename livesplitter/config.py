@@ -77,6 +77,9 @@ class Settings(BaseSettings):
             r"\bsound\s*check\b",
             r"\bpre-?show\b",
             r"^\s*(start|end|credits|countdown)\s*$",
+            # YouTube's name for the stretch before a description's first timestamp, when
+            # that isn't 0:00 ("Black Sun 0:07" makes 0:00-0:07 "<Untitled Chapter 1>")
+            r"^\W*untitled\s+chapter\s+\d+\W*$",
         ]
     )
     # Trailing leftovers stripped from titles, applied until none match. Empty list = keep all.
@@ -97,7 +100,9 @@ class Settings(BaseSettings):
 
     # Sound events (task 05). Windows of ``events_window_s`` every ``events_hop_s``;
     # a hop coarser than the 0.1 s grid is interpolated onto it.
-    events_model: Literal["panns_cnn14_16k"] = "panns_cnn14_16k"
+    # PANNs CNN14 on PyTorch (the image), or EfficientAT mn10 on ONNX Runtime (the "lite"
+    # image: no PyTorch, a 19 MB model, tagged on the CPU from the source at 32 kHz)
+    events_model: Literal["panns_cnn14_16k", "efficientat_mn10_as"] = "panns_cnn14_16k"
     events_window_s: float = Field(default=1.0, ge=0.32, le=10.0)
     # None = auto: 0.1 s on CUDA; 0.5 s on CPU (2 h show: ~3 min instead of ~16 min).
     events_hop_s: float | None = Field(default=None, ge=0.01, le=2.0)

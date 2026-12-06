@@ -10,7 +10,7 @@ from __future__ import annotations
 import gzip
 import logging
 from pathlib import Path
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from fastapi import FastAPI, HTTPException, Request, Response, status
 from fastapi.responses import FileResponse
@@ -69,6 +69,13 @@ class BrowserError(BaseModel):
     page: str = Field(default="", max_length=300)
     last_input: str = Field(default="", max_length=300)  # what the user did just before
     user_agent: str = Field(default="", max_length=400)
+    # a freeze's story: the last inputs and app steps ("-2.3 s click on …"), the page's state
+    # (theme, window, open job…) and, where the browser can say, the scripts that ran long
+    recent: list[Annotated[str, Field(max_length=300)]] = Field(default=[], max_length=20)
+    context: dict[str, Annotated[str, Field(max_length=200)] | int | float | bool | None] = Field(
+        default={}, max_length=30
+    )
+    scripts: list[Annotated[str, Field(max_length=300)]] = Field(default=[], max_length=10)
 
 
 def mount(app: FastAPI, store: JobStore, settings: Settings) -> None:

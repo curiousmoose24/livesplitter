@@ -806,6 +806,20 @@ def test_browser_errors_reach_the_server_log(
     assert client.post("/ui/errors", json={**report, "kind": "other"}).status_code == 422
     assert client.post("/ui/errors", json={**report, "message": "x" * 3000}).status_code == 422
 
+    # a freeze comes with its story: the steps before it, the page's state, the long scripts
+    freeze = {"kind": "blocked", "message": "the page was blocked for 11.7 s", "page": "/",
+              "recent": ["-2.4 s job opened 5203f586", "-0.3 s change on select#theme → nord"],
+              "context": {"theme": "nord", "lite": False, "window": "1600x1000", "elements": 912},
+              "scripts": ["11650 ms user-callback list.js setSplit"]}  # fmt: skip
+    caplog.clear()
+    with caplog.at_level(logging.WARNING, logger="livesplitter.ui.routes"):
+        assert client.post("/ui/errors", json=freeze).status_code == 204
+    rec = next(r for r in caplog.records if r.getMessage() == "browser error")
+    assert rec.recent[-1].endswith("→ nord") and rec.context["theme"] == "nord"  # type: ignore[attr-defined]
+    assert rec.scripts == freeze["scripts"]  # type: ignore[attr-defined]
+    too_many = {**freeze, "recent": ["x"] * 21}
+    assert client.post("/ui/errors", json=too_many).status_code == 422
+
 
 def test_sources_lists_the_sites_yt_dlp_supports(client: TestClient) -> None:
     from livesplitter.ingest.youtube import supported_sites

@@ -7,13 +7,13 @@ import json
 import logging
 import re
 from pathlib import Path
-from typing import Annotated, Literal, get_args
+from typing import Annotated
 
 import typer
 
 from livesplitter import pipeline
 from livesplitter.config import Settings
-from livesplitter.decide.segments import BANTER_TITLE, INTRO_TITLE, OUTRO_TITLE
+from livesplitter.decide.segments import APPLAUSE_TITLE, BANTER_TITLE, INTRO_TITLE, OUTRO_TITLE
 from livesplitter.export import PLAN_FILE
 from livesplitter.ingest.detect import detect_kind, is_url
 from livesplitter.ingest.tools import IngestError, duration_of, probe
@@ -24,8 +24,8 @@ from livesplitter.models import (
     JobOverrides,
     Priors,
     Segment,
+    SegmentKind,
     SplitPlan,
-    VenueIntro,
 )
 from livesplitter.service import prefs
 from livesplitter.service.store import JobStore
@@ -242,6 +242,15 @@ _CUE_FIELD = re.compile(r'^\s*(TITLE|PERFORMER|REM DATE|REM VENUE|REM CITY)\s+"?
 _ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 
 
+def _intro_of(title: str, venue: str, city: str) -> str | None:
+    """The intro an exported album's title starts with: "Live at" in "Live at <venue>" (or
+    "<city>"), whatever the words were (the user's own too). None: the title is the place."""
+    for place in (venue, city):
+        if place and title.endswith(f" {place}") and (intro := title[: -len(place) - 1].strip()):
+            return intro if len(intro) <= 40 else None
+    return None
+
+
 def plan_from_cue(text: str, duration_s: float) -> SplitPlan:
     """A plan from one of our cue sheets (the album's metadata and track starts)."""
     album: dict[str, str] = {}
@@ -274,8 +283,7 @@ def plan_from_cue(text: str, duration_s: float) -> SplitPlan:
     intro = None
     if "REM VENUE" in album or "REM CITY" in album:
         venue, city = album.get("REM VENUE", ""), album.get("REM CITY", "")
-        intro = next((i for i in get_args(VenueIntro)  # the album title: "Live at <venue>"
-                      if album.get("TITLE") in (f"{i} {venue}", f"{i} {city}")), None)  # fmt: skip
+        intro = _intro_of(album.get("TITLE", ""), venue, city)
     else:  # older exports: the album title was "YYYY-MM-DD <en dash> Venue, City"
         head, sep, place = album.get("TITLE", "").partition("\u2013")
         if not (sep and _ISO_DATE.fullmatch(head.strip())):
@@ -288,9 +296,10 @@ def plan_from_cue(text: str, duration_s: float) -> SplitPlan:
     segments: list[Segment] = []
     for k, (start, end, gap, t) in enumerate(zip(starts, ends, pregaps, tracks, strict=True)):
         title = str(t.get("TITLE") or f"Track {k + 1:02d}")
-        kind: Literal["song", "banter"] = (
-            "banter" if title in (BANTER_TITLE, INTRO_TITLE, OUTRO_TITLE) else "song"
-        )
+        kind: SegmentKind = (
+            "banter" if title in (BANTER_TITLE, INTRO_TITLE, OUTRO_TITLE)
+            else "applause" if title == APPLAUSE_TITLE else "song"
+        )  # fmt: skip
         if gap is not None and gap < start:  # deleted in review: back in the plan, deleted
             if segments:
                 segments[-1].end_s = gap
@@ -303,7 +312,9 @@ def plan_from_cue(text: str, duration_s: float) -> SplitPlan:
                                 title=OUTRO_TITLE, confidence=1.0, skip=True))  # fmt: skip
     for i, seg in enumerate(segments):
         seg.index = i
-    return SplitPlan(job_id="resplit", segments=segments, priors=priors)
+    # "Applause" tracks: the album had applause as tracks of its own, and keeps it so
+    applause = "separate" if any(s.kind == "applause" for s in segments) else "in_songs"
+    return SplitPlan(job_id="resplit", segments=segments, priors=priors, applause=applause)
 
 
 if __name__ == "__main__":

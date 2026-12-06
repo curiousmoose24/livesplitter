@@ -90,3 +90,5 @@ Put this in `docker/`.
   - With the GPU: `/health` ok; compose health `healthy`; `device=cuda`, `sm_61`; `whisper_problem: null`.
   - Ownership: with `PUID`/`PGID=1001`, the exported FLACs, cue and plan were owned by 1001:1001, and the source moved untouched to `.done/`.
   - Without the GPU: `device=cpu`, and a 797 s synthetic show split and exported in 3 min 14 s.
+
+**Addendum — the lite clone:** `docker/Dockerfile.lite` builds the same app without PyTorch: an export stage (CPU PyTorch, EfficientAT pinned, its weights checksummed) leaves only `/opt/models/mn10_as.onnx`; the venv has the project's dependencies but torch, ONNX Runtime, and `nvidia-cublas-cu12`/`nvidia-cudnn-cu12` (the versions the main image's torch brings, which run Whisper's CTranslate2 on the GTX 1080). `signals/device.py` works without torch (CUDA is CTranslate2's to report). The clone is its own compose project, `~/docker/livesplitter-lite` (port 8767, its own config, work, watch folder `./inbox` and output `/music/concert-staging-lite`), built from `../livesplitter`.

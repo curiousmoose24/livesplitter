@@ -158,3 +158,10 @@ def test_signalset_reserved_names(tmp_path: Path) -> None:
 def test_blank_overrides_become_none() -> None:
     o = JobOverrides.model_validate({"artist": " ", "date": "", "venue": " Venue ", "city": None})
     assert (o.artist, o.date, o.venue, o.city) == (None, None, "Venue", None)
+
+
+def test_the_intro_is_a_known_phrase_or_the_users_own() -> None:
+    assert JobOverrides(venue_intro=" Recorded at ").venue_intro == "Recorded at"
+    assert Priors(venue_intro="Live on").venue_intro == "Live on"
+    with pytest.raises(ValidationError):
+        Priors(venue_intro="x" * 41)  # a few words, not a title

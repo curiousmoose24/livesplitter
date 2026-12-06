@@ -26,6 +26,9 @@ from torch import nn
 
 from livesplitter import progress
 
+# AudioSet class indices (class_labels_indices.csv): in audioset.py, shared with EfficientAT
+from livesplitter.signals.audioset import APPLAUSE_CLASSES, MUSIC_CLASSES, SPEECH  # noqa: F401
+
 log = logging.getLogger(__name__)
 
 SAMPLE_RATE = 16000
@@ -41,17 +44,6 @@ WEIGHTS_FILE = "Cnn14_16k_mAP=0.438.pth"
 WEIGHTS_URL = f"https://zenodo.org/records/3987831/files/{WEIGHTS_FILE}?download=1"
 WEIGHTS_MD5 = "362fc5ff18f1d6ad2f6d464b45893f2c"
 WEIGHTS_SIZE = 358668570
-
-# AudioSet class indices (class_labels_indices.csv).
-SPEECH = 0
-APPLAUSE_CLASSES = {"Clapping": 63, "Cheering": 66, "Applause": 67, "Crowd": 69}
-MUSIC_CLASSES = {
-    "Singing": 27, "Male singing": 32, "Female singing": 33, "Music": 137,
-    "Musical instrument": 138, "Guitar": 140, "Electric guitar": 141, "Bass guitar": 142,
-    "Acoustic guitar": 143, "Keyboard (musical)": 152, "Piano": 153, "Organ": 155,
-    "Synthesizer": 158, "Percussion": 161, "Drum kit": 162, "Drum": 164,
-    "Brass instrument": 185, "Violin, fiddle": 191, "Saxophone": 197,
-}  # fmt: skip
 
 
 class LogMel(nn.Module):

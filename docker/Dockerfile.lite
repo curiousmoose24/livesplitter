@@ -1,0 +1,84 @@
+# livesplitter "lite": the same app with a small sound-event tagger and no PyTorch.
+# EfficientAT mn10 (19 MB, ONNX Runtime on the CPU) instead of PANNs CNN14 (343 MB, PyTorch
+# on the GPU); Whisper stays on the GPU (CTranslate2, with NVIDIA's cuBLAS/cuDNN wheels).
+# Built by ~/docker/livesplitter-lite/compose.yml. From the repo root:
+#   docker build -f docker/Dockerfile.lite -t livesplitter-lite .
+
+ARG PYTHON_IMAGE=python:3.14.7-slim-trixie
+
+# --- export: EfficientAT mn10 to ONNX (PyTorch, CPU, here only) ---------------------------
+FROM ${PYTHON_IMAGE} AS export
+
+ENV PIP_DISABLE_PIP_VERSION_CHECK=1 PIP_ROOT_USER_ACTION=ignore PIP_NO_CACHE_DIR=1
+RUN apt-get update && apt-get install -y --no-install-recommends git \
+    && rm -rf /var/lib/apt/lists/*
+RUN pip install --index-url https://download.pytorch.org/whl/cpu \
+        torch==2.14.1 torchvision==0.29.1 torchaudio==2.11.0 \
+    && pip install onnx==1.23.2 onnxruntime==1.31.0 numpy
+# EfficientAT (MIT), pinned; its mn10 AudioSet weights (mAP 0.471), checksummed
+ARG EFFICIENTAT_COMMIT=a425fdce92572e602a1d5634799bd9f1f2efa806
+RUN git clone --quiet https://github.com/fschmid56/EfficientAT.git /efficientat \
+    && git -C /efficientat checkout --quiet ${EFFICIENTAT_COMMIT}
+ADD --checksum=sha256:0bd7dc2443af498c289a2e739f02ebb515d6aa3fd3ab9db539c86123ae368a4e \
+    https://github.com/fschmid56/EfficientAT/releases/download/v0.0.1/mn10_as_mAP_471.pt \
+    /mn10_as_mAP_471.pt
+COPY docker/export_mn10.py /export_mn10.py
+# exports, then checks the ONNX graph against PyTorch on a test tone (fails the build if not)
+RUN mkdir -p /models && python /export_mn10.py /efficientat /mn10_as_mAP_471.pt /models/mn10_as.onnx
+
+# --- build: the dependencies, without PyTorch ------------------------------------------------
+FROM ${PYTHON_IMAGE} AS build
+
+ENV PIP_DISABLE_PIP_VERSION_CHECK=1 PIP_ROOT_USER_ACTION=ignore PIP_NO_CACHE_DIR=1
+RUN python -m venv /opt/venv
+ENV PATH=/opt/venv/bin:$PATH
+COPY pyproject.toml /src/
+# the project's dependencies but torch; cuBLAS/cuDNN for CTranslate2 (as the main image's
+# torch brings them: these versions run Whisper on the GTX 1080); ONNX Runtime for the tagger
+RUN python -c "import tomllib; p = tomllib.load(open('/src/pyproject.toml', 'rb'))['project']; \
+print('\n'.join(d for d in p['dependencies'] + p['optional-dependencies']['whisper'] if not d.startswith('torch')))" \
+        > /tmp/requirements.txt \
+    && pip install -r /tmp/requirements.txt "yt-dlp[default]" onnxruntime==1.31.0 \
+        nvidia-cublas-cu12==12.6.4.1 nvidia-cudnn-cu12==9.10.2.21
+
+# --- runtime ---------------------------------------------------------------------------------
+FROM ${PYTHON_IMAGE}
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ffmpeg flac gosu libchromaprint-tools \
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd --uid 1000 --user-group --home-dir /config --no-create-home \
+       --shell /usr/sbin/nologin app
+COPY --from=denoland/deno:bin-2.9.7 /deno /usr/local/bin/deno
+COPY --from=build /opt/venv /opt/venv
+COPY --from=export /models /opt/models
+
+ENV PIP_DISABLE_PIP_VERSION_CHECK=1 PIP_ROOT_USER_ACTION=ignore PIP_NO_CACHE_DIR=1
+COPY pyproject.toml README.md /src/
+COPY livesplitter /src/livesplitter
+RUN /opt/venv/bin/pip install --no-deps /src && rm -rf /src
+COPY docker/entrypoint.sh docker/healthcheck.py /
+
+ENV PATH=/opt/venv/bin:$PATH \
+    PYTHONUNBUFFERED=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    PIP_ROOT_USER_ACTION=ignore \
+    XDG_CACHE_HOME=/config/cache \
+    NUMBA_CACHE_DIR=/config/cache/numba \
+    LD_LIBRARY_PATH=/opt/venv/lib/python3.14/site-packages/nvidia/cublas/lib:/opt/venv/lib/python3.14/site-packages/nvidia/cudnn/lib \
+    CS_EVENTS_MODEL=efficientat_mn10_as \
+    CS_INPUT_DIR=/input \
+    CS_OUTPUT_DIR=/output \
+    CS_CONFIG_DIR=/config \
+    CS_WORK_DIR=/work \
+    CS_API_PORT=8765 \
+    CS_UPDATE_YTDLP=true \
+    PUID=1000 \
+    PGID=1000
+
+EXPOSE 8765
+HEALTHCHECK --interval=30s --timeout=10s --start-period=120s --retries=3 \
+    CMD ["python", "/healthcheck.py"]
+
+ENTRYPOINT ["/entrypoint.sh"]
+CMD ["cs", "serve"]

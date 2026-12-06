@@ -9,13 +9,14 @@ import uuid
 import zipfile
 from enum import StrEnum
 from pathlib import Path
-from typing import Any, Literal, Self
+from typing import Annotated, Any, Literal, Self
 
 import numpy as np
 from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    StringConstraints,
     field_serializer,
     field_validator,
     model_validator,
@@ -42,7 +43,10 @@ class JobStatus(StrEnum):
 
 # How the source introduced the place: "Live on KEXP", "Live in Moscow". The album tag
 # keeps it ("Live at Wembley Stadium"); the folder name and setlist.fm search don't.
-VenueIntro = Literal["Live at", "Live from", "Live in", "Live on"]
+# How the album name starts, before the place: "Live on KEXP". The sources' own phrases
+# (VENUE_INTROS, what the title parser and the review page offer) or the user's own text.
+VENUE_INTROS = ("Live at", "Live from", "Live in", "Live on")
+VenueIntro = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=40)]
 
 
 class JobOverrides(BaseModel):
@@ -218,11 +222,16 @@ class Boundary(BaseModel):
     reasons: list[str] = Field(default_factory=list)
 
 
+# A song; banter (stage talk: intro, between songs, outro); or the applause after a song
+# (or before the first one).
+SegmentKind = Literal["song", "banter", "applause"]
+
+
 class Segment(BaseModel):
     index: int = Field(ge=0)
     start_s: float = Field(ge=0)
     end_s: float
-    kind: Literal["song", "banter"] = "song"
+    kind: SegmentKind = "song"
     title: str
     confidence: float = Field(ge=0, le=1)
     reasons: list[str] = Field(default_factory=list)  # e.g. "unlabeled"
@@ -242,6 +251,9 @@ CoverChoice = Literal["thumbnail", "thumbnail_wide", "album", "file", "none"]
 # own, or as part of the song before it (an intro: the song after it). The plan keeps the
 # segments either way, so the choice can be changed back.
 TalkMode = Literal["separate", "in_songs"]
+# How applause segments are exported: as part of the song it follows (applause before the
+# first song: that song), or as tracks of their own. Kept either way, as talk is.
+ApplauseMode = Literal["separate", "in_songs"]
 
 
 class SplitPlan(BaseModel):
@@ -251,3 +263,4 @@ class SplitPlan(BaseModel):
     priors: Priors
     cover: CoverChoice | None = None  # None: the thumbnail if there is one (as "thumbnail")
     talk: TalkMode = "separate"
+    applause: ApplauseMode = "in_songs"  # as before applause was told apart: in its song

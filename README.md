@@ -93,8 +93,8 @@ drop audio/video files or links into the **Add a recording** box (or click it to
 files, or paste a link). Files upload into `input_dir` and are handled like dropped ones:
 they move to `.done/` or `.failed/` when finished. Behind a reverse proxy, raise its
 upload limit (nginx `client_max_body_size 0;`, Caddy has none by default). Links can
-come from any site the installed yt-dlp supports: the box names the well-known ones, and
-**Show all N supported sites** under it lists all of them with a filter (`GET /sources`).
+come from any site the installed yt-dlp supports: the box names the well-known ones and how
+many more there are (`GET /sources` has the whole list).
 
 While a job runs, the list and its review page show what the worker is doing: each
 stage (get the audio, find the setlist, analyze, listen to the stage talk, place the

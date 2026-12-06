@@ -24,6 +24,7 @@ function item(name) {
       bar.remove();
       state.replaceWith(el("a", { href: `#job=${job.id}` }, "added: open it"));
     },
+    remove: () => node.remove(),
     fail: (msg) => {
       bar.remove();
       state.remove();
@@ -78,7 +79,8 @@ export function setupAdd(onAdded) {
     for (const source of links) {
       const row = item(source);
       try {
-        row.done(await post("/jobs", { source }));
+        await post("/jobs", { source });
+        row.remove(); // a link's job is in the list: nothing more to say (failures stay)
         onAdded();
       } catch (e) {
         row.fail(e.message);

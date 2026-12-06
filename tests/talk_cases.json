@@ -1,14 +1,15 @@
 [
-  {"name": "intro, banter and outro join the songs",
-   "segs": ["b", "s", "b", "s", "b"], "in_songs": [[0, 1, 2], [3, 4]]},
-  {"name": "a deleted banter breaks the run",
-   "segs": ["b", "s", "b-", "s", "b"], "in_songs": [[0, 1], [3, 4]]},
-  {"name": "talk cut off from any song by a deletion stays a track",
-   "segs": ["b", "b-", "s"], "in_songs": [[0], [2]]},
-  {"name": "a run of talk only stays as tracks",
-   "segs": ["s", "b-", "b", "b"], "in_songs": [[0], [2], [3]]},
-  {"name": "talk after a deleted song joins the next song",
-   "segs": ["s-", "b", "s"], "in_songs": [[1, 2]]},
-  {"name": "songs only: nothing changes",
-   "segs": ["s", "s", "s"], "in_songs": [[0], [1], [2]]}
+  {"name": "intro, banter and outro join the songs", "segs": ["b", "s", "b", "s", "b"], "in_songs": [[0, 1, 2], [3, 4]]},
+  {"name": "a deleted banter breaks the run", "segs": ["b", "s", "b-", "s", "b"], "in_songs": [[0, 1], [3, 4]]},
+  {"name": "talk cut off from any song by a deletion stays a track", "segs": ["b", "b-", "s"], "in_songs": [[0], [2]]},
+  {"name": "a run of talk only stays as tracks", "segs": ["s", "b-", "b", "b"], "in_songs": [[0], [2], [3]]},
+  {"name": "talk after a deleted song joins the next song", "segs": ["s-", "b", "s"], "in_songs": [[1, 2]]},
+  {"name": "songs only: nothing changes", "segs": ["s", "s", "s"], "in_songs": [[0], [1], [2]]},
+  {"name": "applause in songs joins the song before it", "segs": ["s", "a", "s", "a"], "talk": "separate", "applause": "in_songs", "groups": [[0, 1], [2, 3]]},
+  {"name": "applause before the first song joins it", "segs": ["a", "s", "a", "s"], "talk": "separate", "applause": "in_songs", "groups": [[0, 1, 2], [3]]},
+  {"name": "applause as own tracks: each its own", "segs": ["s", "a", "s", "a"], "talk": "in_songs", "applause": "separate", "groups": [[0], [1], [2], [3]]},
+  {"name": "applause and talk both in songs: the song takes both", "segs": ["b", "s", "a", "b", "s", "a", "b"], "talk": "in_songs", "applause": "in_songs", "groups": [[0, 1, 2, 3], [4, 5, 6]]},
+  {"name": "talk as own tracks splits the run: applause stays with its song", "segs": ["s", "a", "b", "s", "a"], "talk": "separate", "applause": "in_songs", "groups": [[0, 1], [2], [3, 4]]},
+  {"name": "applause as own tracks splits the run: talk after it joins the next song", "segs": ["s", "a", "b", "s"], "talk": "in_songs", "applause": "separate", "groups": [[0], [1], [2, 3]]},
+  {"name": "applause with no song left in its run stays a track", "segs": ["s-", "a", "s"], "talk": "separate", "applause": "in_songs", "groups": [[1, 2]]}
 ]
