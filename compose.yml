@@ -21,16 +21,16 @@ services:
       - CS_INPUT_ROOT=/music        # the UI's "Default input folder" may also be under /music
       - CS_OUTPUT_ROOT=/music
       - CS_OUTPUT_DIR=/music/concert-staging  # until another folder is chosen in the UI
-      - CS_FINGERPRINT_ENABLED=false  # task 14c: AcoustID votes on titles, see the README
+      - CS_FINGERPRINT_ENABLED=false  # AcoustID votes on titles: docs/cuts.md
       - CS_ACOUSTID_API_KEY=${ACOUSTID_API_KEY:-}
     volumes:
       - ./config:/config            # SSD: jobs.db, model weights, caches, logs
-      - ./work:/work                # SSD scratch (or tmpfs, see the README)
+      - ./work:/work                # SSD scratch (or tmpfs: docs/docker.md)
       # host folders: set INBOX_DIR and MUSIC_DIR in .env (defaults below), then restart
       - ${INBOX_DIR:-./inbox}:/input  # the default watch folder
       - ${MUSIC_DIR:-./music}:/music  # the library: the UI's pickers browse it
     ports:
-      - "8766:8765"                 # no auth: LAN/tailnet only (UFW), see the README
+      - "8766:8765"                 # no auth: LAN/tailnet only, docs/docker.md
     labels:
       - com.centurylinklabs.watchtower.enable=false  # update deliberately (LIVESPLITTER_TAG)
     deploy:

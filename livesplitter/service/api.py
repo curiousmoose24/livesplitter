@@ -1,6 +1,6 @@
 """REST API (FastAPI). The worker and the watch folder run alongside it (``cs serve``).
 
-No authentication: LAN or tailnet only, behind a reverse proxy (see the README).
+No authentication: LAN or tailnet only, behind a reverse proxy (see docs/docker.md).
 Local sources must be inside ``input_dir``, so the API can't be pointed at other files.
 """
 
